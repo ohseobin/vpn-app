@@ -1,0 +1,6 @@
+.gradle/
+build/
+*.aar
+*.jks
+*.pem
+local.properties
