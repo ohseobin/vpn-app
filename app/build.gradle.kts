@@ -6,8 +6,8 @@ android {
         applicationId = "app.bluepine"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = "0.2"
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "API", "\"https://bluepine-note.duckdns.org:8443\"")
     }

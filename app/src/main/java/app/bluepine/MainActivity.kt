@@ -2,6 +2,11 @@ package app.bluepine
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -25,37 +30,108 @@ class MainActivity : Activity() {
     private var expires = ""
     private var busy = false
 
+    private lateinit var form: LinearLayout
+    private lateinit var detail: TextView
+    private var shown = ""
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun c(hex: String) = Color.parseColor(hex)
+
+    private fun shape(fill: String, radius: Int, stroke: String? = null, width: Int = 1) = GradientDrawable().apply {
+        setColor(c(fill))
+        cornerRadius = dp(radius).toFloat()
+        if (stroke != null) setStroke(dp(width), c(stroke))
+    }
+
+    private fun label(t: String, size: Float, color: String, bold: Boolean = false) = TextView(this).apply {
+        text = t
+        textSize = size
+        setTextColor(c(color))
+        gravity = Gravity.CENTER
+        if (bold) typeface = Typeface.DEFAULT_BOLD
+    }
+
+    private fun input(h: String) = EditText(this).apply {
+        hint = h
+        setSingleLine()
+        textSize = 16f
+        setTextColor(c("#F1F5F9"))
+        setHintTextColor(c("#64748B"))
+        background = shape("#1E293B", 14, "#334155")
+        setPadding(dp(18), dp(16), dp(18), dp(16))
+    }
+
+    private fun LinearLayout.put(v: View, top: Int, w: Int = -1, h: Int = -2) {
+        addView(v, LinearLayout.LayoutParams(w, h).apply { topMargin = dp(top); gravity = Gravity.CENTER_HORIZONTAL })
+    }
+
     private val refresh = object : Runnable {
         override fun run() {
             val on = TunnelService.running
-            status.text = TunnelService.message + if (expires.isEmpty()) "" else "\n만료일: $expires"
-            button.text = if (on) "연결 해제" else if (busy) "확인 중..." else "로그인 후 연결"
-            button.isEnabled = !busy
-            handler.postDelayed(this, 500)
+            val now = "$on $busy ${TunnelService.message} $expires"
+            if (now != shown) {
+                shown = now
+                status.text = TunnelService.message
+                status.setTextColor(c(if (on) "#34D399" else "#CBD5E1"))
+                detail.text = if (expires.isEmpty()) "" else "만료일 $expires"
+                button.text = if (busy) "확인 중" else if (on) "해제" else "연결"
+                button.background = shape(if (on) "#064E3B" else "#1E3A8A", 90, if (on) "#34D399" else "#60A5FA", 4)
+                button.isEnabled = !busy
+                form.visibility = if (on) View.GONE else View.VISIBLE
+            }
+            handler.postDelayed(this, 300)
         }
     }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        user = EditText(this).apply { hint = "ID"; setSingleLine(); setText(Api.prefs(context).getString("user", "")) }
-        pass = EditText(this).apply { hint = "비밀번호"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
-        status = TextView(this).apply { textSize = 18f; setPadding(0, 32, 0, 32) }
-        button = Button(this).apply { setOnClickListener { toggle() } }
+        window.statusBarColor = c("#0F172A")
+        window.navigationBarColor = c("#0F172A")
+        user = input("아이디").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setText(Api.prefs(context).getString("user", ""))
+        }
+        pass = input("비밀번호").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        status = label("", 20f, "#CBD5E1", true)
+        detail = label("", 14f, "#94A3B8")
+        button = Button(this).apply {
+            textSize = 26f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            stateListAnimator = null
+            setOnClickListener { toggle() }
+        }
+        form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        form.put(user, 0)
+        form.put(pass, 12)
+
+        val server = label("🇯🇵  일본 도쿄", 16f, "#F1F5F9", true).apply {
+            background = shape("#1E293B", 14)
+            setPadding(0, dp(16), 0, dp(16))
+        }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 96, 48, 48)
-            fitsSystemWindows = true
+            setPadding(dp(28), dp(28), dp(28), dp(28))
         }
-        box.addView(TextView(context()).apply { text = "Bluepine"; textSize = 28f })
-        listOf(user, pass, status, button).forEach { box.addView(it) }
-        box.addView(TextView(context()).apply { text = "서버: 일본 도쿄\n싱가포르, 미국: 추가 예정"; setPadding(0, 32, 0, 0) })
-        setContentView(box)
+        box.put(label("Bluepine", 24f, "#F1F5F9", true), 8)
+        box.put(button, 36, dp(180), dp(180))
+        box.put(status, 24)
+        box.put(detail, 6)
+        box.put(form, 28)
+        box.put(server, 20)
+        box.put(label("싱가포르 · 미국 추가 예정", 13f, "#64748B"), 10)
+        setContentView(ScrollView(this).apply {
+            setBackgroundColor(c("#0F172A"))
+            isFillViewport = true
+            fitsSystemWindows = true
+            addView(box)
+        })
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 2)
     }
 
-    private fun context() = this
+    private val context: Activity get() = this
 
-    override fun onResume() { super.onResume(); handler.post(refresh) }
+    override fun onResume() { super.onResume(); shown = ""; handler.post(refresh) }
     override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
 
     private fun toggle() {
