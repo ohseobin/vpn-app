@@ -18,7 +18,7 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           gh release download v26.11.9 -R XTLS/Xray-core -p Xray-windows-64.zip
-          unzip -j Xray-windows-64.zip xray.exe LICENSE -d out
+          7z e Xray-windows-64.zip -oout xray.exe LICENSE -y
           rm -f out/*.pdb
           (cd out && 7z a ../bluepine-windows.zip .)
           gh release create "win-${{ github.run_number }}" bluepine-windows.zip --title "Windows ${{ github.run_number }}" --notes "test build"
