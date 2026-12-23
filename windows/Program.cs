@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Security.Cryptography;
 using Microsoft.Win32;
 
 static class Program
@@ -66,32 +67,119 @@ class MainForm : Form
     public static readonly string Dir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Bluepine");
 
+    const int Port = 10809;
+    static readonly Color Bg = ColorTranslator.FromHtml("#0B1220"), CardColor = ColorTranslator.FromHtml("#162033"),
+        TextColor = ColorTranslator.FromHtml("#F1F5F9"), Sub = ColorTranslator.FromHtml("#8B9BB4"),
+        Blue = ColorTranslator.FromHtml("#3B82F6"), Green = ColorTranslator.FromHtml("#34D399");
+
     readonly HttpClient http = new(new HttpClientHandler { UseProxy = false })
     { BaseAddress = new Uri("https://bluepine-note.duckdns.org:8443"), Timeout = TimeSpan.FromSeconds(20) };
-    readonly TextBox user = new() { PlaceholderText = "ID", Width = 280 };
-    readonly TextBox pass = new() { PlaceholderText = "Password", Width = 280, UseSystemPasswordChar = true };
-    readonly Button button = new() { Text = "Log in and connect", Width = 280, Height = 40 };
-    readonly Label status = new() { Text = "Not connected", AutoSize = true };
+    readonly TextBox user = new() { PlaceholderText = "ID" };
+    readonly TextBox pass = new() { PlaceholderText = "Password", UseSystemPasswordChar = true };
+    readonly CheckBox remember = new() { Checked = true, AutoSize = true };
+    readonly ComboBox places = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    readonly ComboBox protocols = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    readonly Button button = new() { FlatStyle = FlatStyle.Flat, Height = 52 };
+    readonly Label status = new() { Height = 70, TextAlign = ContentAlignment.MiddleCenter };
+    readonly Label serverLabel = new() { AutoSize = true }, protocolLabel = new() { AutoSize = true };
+    readonly LinkLabel language = new() { AutoSize = true };
     readonly System.Windows.Forms.Timer timer = new() { Interval = 60000 };
     Process xray;
     string token;
+    bool korean, busy;
+
+    static string Saved => Path.Combine(Dir, "login.bin");
+    string T(string en, string ko) => korean ? ko : en;
 
     public MainForm()
     {
         Directory.CreateDirectory(Dir);
         SystemProxy.Restore(); // 이전에 비정상 종료된 경우 복구
+        KillLeftovers();
+        korean = File.Exists(Path.Combine(Dir, "korean"));
         Text = "Bluepine";
-        ClientSize = new Size(330, 270);
+        ClientSize = new Size(340, 500);
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
         AutoScaleMode = AutoScaleMode.Dpi;
-        var box = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, Padding = new Padding(20) };
-        box.Controls.AddRange(new Control[] { user, pass, button, status,
-            new Label { Text = "Server: Tokyo, Japan\nSingapore, US: coming soon", AutoSize = true } });
+        BackColor = Bg;
+        ForeColor = TextColor;
+        Font = new Font("Segoe UI", 10);
+
+        var box = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(28, 16, 28, 8) };
+        var title = new Label { Text = "Bluepine", Font = new Font("Segoe UI", 20, FontStyle.Bold), AutoSize = true };
+        foreach (var c in new Control[] { user, pass, places, protocols })
+        {
+            c.Width = 280; c.BackColor = CardColor; c.ForeColor = TextColor;
+        }
+        button.Width = status.Width = 280;
+        button.BackColor = Blue;
+        button.FlatAppearance.BorderSize = 0;
+        button.Font = new Font("Segoe UI", 12, FontStyle.Bold);
+        serverLabel.ForeColor = protocolLabel.ForeColor = Sub;
+        language.LinkColor = Blue;
+        box.Controls.AddRange(new Control[] { title, user, pass, remember, serverLabel, places, protocolLabel, protocols, button, status, language });
         Controls.Add(box);
         AcceptButton = button;
-        button.Click += async (_, _) => { if (xray == null) await Connect(); else Disconnect("Not connected"); };
+
+        Fill();
+        LoadLogin();
+        button.Click += async (_, _) => { if (xray == null) await Connect(); else Disconnect(null); };
+        language.Click += (_, _) =>
+        {
+            korean = !korean;
+            var flag = Path.Combine(Dir, "korean");
+            if (korean) File.WriteAllText(flag, ""); else File.Delete(flag);
+            Fill();
+        };
         timer.Tick += async (_, _) => await Check();
-        FormClosing += (_, _) => Disconnect("Not connected");
-        SystemEvents.SessionEnding += (_, _) => Disconnect("Not connected");
+        FormClosing += (_, _) => Disconnect(null);
+        SystemEvents.SessionEnding += (_, _) => Disconnect(null);
+    }
+
+    // 언어에 따라 글자를 채운다. 고른 항목은 그대로 둔다.
+    void Fill()
+    {
+        int place = Math.Max(0, places.SelectedIndex), protocol = Math.Max(0, protocols.SelectedIndex);
+        places.Items.Clear();
+        places.Items.AddRange(Core.Places.Select(p => (object)(p.Id switch { "tokyo" => T("Japan", "일본"), "sg" => T("Singapore", "싱가포르"), _ => T("United States", "미국") })).ToArray());
+        protocols.Items.Clear();
+        protocols.Items.AddRange(Core.Protocols.Select(p => (object)T(p.En, p.Ko)).ToArray());
+        places.SelectedIndex = place;
+        protocols.SelectedIndex = protocol;
+        serverLabel.Text = T("Server", "서버");
+        protocolLabel.Text = T("Protocol", "프로토콜");
+        remember.Text = T("Remember ID and password", "아이디·비밀번호 기억");
+        language.Text = T("한국어로 보기", "View in English");
+        button.Text = xray == null ? T("Connect", "연결") : T("Disconnect", "연결 해제");
+        if (xray == null) Say(T("Not protected", "보호되지 않음"), TextColor);
+    }
+
+    void Say(string text, Color color) { status.Text = text; status.ForeColor = color; }
+
+    void Lock(bool locked)
+    {
+        foreach (var c in new Control[] { user, pass, remember, places, protocols, language }) c.Enabled = !locked;
+    }
+
+    // 비밀번호는 이 Windows 사용자만 풀 수 있게 암호화해서 저장한다.
+    void LoadLogin()
+    {
+        try
+        {
+            var bytes = ProtectedData.Unprotect(File.ReadAllBytes(Saved), null, DataProtectionScope.CurrentUser);
+            var j = JsonNode.Parse(bytes);
+            user.Text = (string)j["user"];
+            pass.Text = (string)j["pass"];
+        }
+        catch { }
+    }
+
+    void SaveLogin()
+    {
+        if (!remember.Checked) { File.Delete(Saved); return; }
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { user = user.Text.Trim(), pass = pass.Text });
+        File.WriteAllBytes(Saved, ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser));
     }
 
     string DeviceId()
@@ -101,10 +189,50 @@ class MainForm : Form
         return File.ReadAllText(file).Trim();
     }
 
+    static string XrayPath => Path.Combine(AppContext.BaseDirectory, "xray.exe");
+
+    static void KillLeftovers()
+    {
+        foreach (var p in Process.GetProcessesByName("xray"))
+            try { if (string.Equals(p.MainModule.FileName, XrayPath, StringComparison.OrdinalIgnoreCase)) p.Kill(); } catch { }
+    }
+
+    static Process Run(string config)
+    {
+        var info = new ProcessStartInfo(XrayPath, "run -c stdin:")
+        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true };
+        var p = Process.Start(info);
+        p.StandardInput.Write(config);
+        p.StandardInput.Close();
+        return p;
+    }
+
+    // 잠깐 켜 보고 응답 시간을 잰다. 안 되면 long.MaxValue.
+    static async Task<long> Measure(string config, int port)
+    {
+        Process p = null;
+        try
+        {
+            p = Run(config);
+            await Task.Delay(700);
+            if (p.HasExited) return long.MaxValue;
+            using var client = new HttpClient(new HttpClientHandler { Proxy = new System.Net.WebProxy($"http://127.0.0.1:{port}") })
+            { Timeout = TimeSpan.FromSeconds(8) };
+            var watch = Stopwatch.StartNew();
+            var res = await client.GetAsync("https://www.gstatic.com/generate_204");
+            return res.IsSuccessStatusCode ? watch.ElapsedMilliseconds : long.MaxValue;
+        }
+        catch { return long.MaxValue; }
+        finally { try { p?.Kill(); } catch { } }
+    }
+
     async Task Connect()
     {
+        if (busy) return;
+        busy = true;
         button.Enabled = false;
-        status.Text = "Checking...";
+        Lock(true);
+        Say(T("Checking...", "확인 중..."), TextColor);
         try
         {
             var res = await http.PostAsJsonAsync("/api/login",
@@ -112,44 +240,37 @@ class MainForm : Form
             var json = JsonNode.Parse(await res.Content.ReadAsStringAsync());
             if (!res.IsSuccessStatusCode) throw new Exception(json?["detail"]?.ToString() ?? "Login failed");
             token = (string)json["token"];
-            Start(json);
-            SystemProxy.Enable("127.0.0.1:10809");
-            pass.Clear();
+            SaveLogin();
+
+            var login = Core.Located(json, Core.Places[places.SelectedIndex].Id)
+                ?? throw new Exception(T("This server is not available yet", "이 서버는 아직 사용할 수 없습니다"));
+            var id = Core.Protocols[protocols.SelectedIndex].Id;
+            var name = protocols.Text;
+            if (id == "auto")
+            {
+                Say(T("Finding the fastest route...", "가장 빠른 길 찾는 중..."), TextColor);
+                var ids = Core.Protocols.Select(p => p.Id).Where(p => p != "auto" && Core.Config(login, p, Port) != null).ToArray();
+                var times = await Task.WhenAll(ids.Select((p, i) => Measure(Core.Config(login, p, 10820 + i), 10820 + i)));
+                var best = Enumerable.Range(0, ids.Length).OrderBy(i => times[i]).First();
+                if (times[best] == long.MaxValue) throw new Exception(T("No route works on this network", "이 인터넷에서는 연결되는 방식이 없습니다"));
+                id = ids[best];
+                name = Core.Protocols.First(p => p.Id == id).En;
+            }
+            var config = Core.Config(login, id, Port)
+                ?? throw new Exception(T("Not available on this server yet", "이 서버에서는 아직 사용할 수 없습니다"));
+            var p = Run(config);
+            xray = p;
+            if (p.WaitForExit(1000)) throw new Exception("Xray did not start (check port 10809)");
+            p.EnableRaisingEvents = true;
+            p.Exited += (_, _) => { if (!IsDisposed) BeginInvoke(() => { if (xray == p) Disconnect(T("Connection lost", "연결이 끊겼습니다")); }); };
+            SystemProxy.Enable($"127.0.0.1:{Port}");
             var until = DateTimeOffset.FromUnixTimeSeconds((long)json["expires"]).LocalDateTime;
-            status.Text = $"Connected (Tokyo)\nExpires: {until:yyyy-MM-dd}";
-            button.Text = "Disconnect";
+            Say($"{T("Connected", "연결됨")} · {places.Text}\n{name}\n{T("Expires", "만료일")}: {until:yyyy-MM-dd}", Green);
+            button.Text = T("Disconnect", "연결 해제");
             timer.Start();
         }
-        catch (Exception e) { Disconnect("Connection failed: " + e.Message); }
-        finally { button.Enabled = true; }
-    }
-
-    void Start(JsonNode login)
-    {
-        var s = login["server"];
-        var config = new
-        {
-            log = new { loglevel = "warning" },
-            inbounds = new[] { new { listen = "127.0.0.1", port = 10809, protocol = "http" } },
-            outbounds = new[] { new {
-                protocol = "vless",
-                settings = new { vnext = new[] { new {
-                    address = (string)s["address"], port = (int)s["port"],
-                    users = new[] { new { id = (string)login["uuid"], encryption = "none", flow = (string)s["flow"] } } } } },
-                streamSettings = new { network = "tcp", security = "reality", realitySettings = new {
-                    serverName = (string)s["sni"], publicKey = (string)s["publicKey"],
-                    shortId = (string)s["shortId"], fingerprint = (string)s["fingerprint"] } }
-            } }
-        };
-        var info = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "xray.exe"), "run -c stdin:")
-        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true };
-        var p = Process.Start(info);
-        xray = p;
-        p.StandardInput.Write(JsonSerializer.Serialize(config));
-        p.StandardInput.Close();
-        if (p.WaitForExit(1000)) throw new Exception("Xray did not start (check port 10809)");
-        p.EnableRaisingEvents = true;
-        p.Exited += (_, _) => { if (!IsDisposed) BeginInvoke(() => { if (xray == p) Disconnect("Connection lost"); }); };
+        catch (Exception e) { Disconnect(T("Connection failed: ", "연결 실패: ") + e.Message); }
+        finally { button.Enabled = true; busy = false; }
     }
 
     async Task Check()
@@ -159,7 +280,7 @@ class MainForm : Form
             var req = new HttpRequestMessage(HttpMethod.Get, "/api/status");
             req.Headers.Add("Authorization", "Bearer " + token);
             var code = (int)(await http.SendAsync(req)).StatusCode;
-            if (code is 401 or 403) Disconnect("Account not available");
+            if (code is 401 or 403) Disconnect(T("Account not available", "사용할 수 없는 계정입니다"));
         }
         catch { }
     }
@@ -171,7 +292,8 @@ class MainForm : Form
         var p = xray;
         xray = null;
         try { p?.Kill(); } catch { }
-        status.Text = reason;
-        button.Text = "Log in and connect";
+        Lock(false);
+        Say(reason ?? T("Not protected", "보호되지 않음"), TextColor);
+        button.Text = T("Connect", "연결");
     }
 }
