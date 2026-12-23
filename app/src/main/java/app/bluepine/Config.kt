@@ -78,6 +78,21 @@ fun xhttpConfig(login: JSONObject, pinecone: Boolean = false): String? {
     return if (pinecone) full(out, fragment()) else full(out)
 }
 
+/** Cloudflare를 거치는 XHTTP+TLS. 서버 IP가 차단돼도 이어진다. 도쿄에만 있고 없으면 null. */
+fun cdnConfig(login: JSONObject): String? {
+    val x = login.getJSONObject("server").optJSONObject("cdn") ?: return null
+    val host = x.getString("host")
+    return full(obj(
+        "protocol" to "vless",
+        "settings" to obj("address" to host, "port" to x.getInt("port"), "id" to login.getString("uuid"), "encryption" to "none"),
+        "streamSettings" to obj(
+            "network" to "xhttp", "security" to "tls",
+            "tlsSettings" to obj("serverName" to host, "alpn" to arr("h2"), "fingerprint" to "chrome"),
+            "xhttpSettings" to obj("path" to x.getString("path"), "host" to host, "mode" to "packet-up")
+        )
+    ))
+}
+
 /** Shadowsocks 2022. 서버에 없으면 null. */
 fun ssConfig(login: JSONObject): String? {
     val s = login.getJSONObject("server")

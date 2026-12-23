@@ -151,6 +151,10 @@ def server_info():
     if os.path.exists(os.environ.get("HOP_MARK", "/etc/vpn-hop")):
         for key, ports in (("hysteria", "20000-20100"), ("hyobfs", "20101-20200")):
             if key in extra: extra[key]["hop"] = ports
+    cdn = inbound(inbounds, "cdn")
+    if cdn:
+        st = cdn["streamSettings"]
+        extra["cdn"] = {"host": st["tlsSettings"]["serverName"], "port": cdn["port"], "path": st["xhttpSettings"]["path"]}
     xh, ss = inbound(inbounds, "xhttp"), inbound(inbounds, "ss")
     if xh: extra["xhttp"] = {"port": xh["port"], "path": xh["streamSettings"]["xhttpSettings"]["path"]}
     if ss: extra["ss"] = {"port": ss["port"], "method": ss["settings"]["method"], "password": ss["settings"]["password"]}

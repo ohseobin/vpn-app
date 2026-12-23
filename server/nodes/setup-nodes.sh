@@ -14,6 +14,8 @@ O="-o StrictHostKeyChecking=accept-new"
 scp $O -i "$TK" vpn-nodes.zip ubuntu@$TOKYO:/tmp/
 ssh $O -i "$TK" ubuntu@$TOKYO 'rm -rf ~/up && mkdir ~/up && cd ~/up && python3 -m zipfile -e /tmp/vpn-nodes.zip . && sudo cp /opt/vpn/app.py /opt/vpn/app.py.bak && sudo cp app.py /opt/vpn/app.py && sudo python3 tokyo_obfs.py && sudo bash wg.sh && sudo bash hop.sh && sudo systemctl restart vpn-api && sleep 3 && systemctl is-active vpn-api'
 
+ssh $O -i "$TK" ubuntu@$TOKYO 'sudo python3 ~/up/cdn.py && sudo systemctl restart vpn-api' || echo "CDN은 나중에 다시"
+
 setup() { # ID 이름 IP 리전
   echo "== $2 설치 중 (몇 분 걸려요) =="
   K=$(findkey $4); TOKEN=$(openssl rand -hex 32)
