@@ -33,6 +33,22 @@ private const val GREEN = "#34D399"
 class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var busy = false
+    private val korean get() = Api.prefs(this).getString("lang", "en") == "ko"
+    private fun tr(en: String, ko: String) = if (korean) ko else en
+    private fun serverText(m: String?) = if (!korean) m ?: "" else mapOf(
+        "Wrong ID or password." to "ID 또는 비밀번호가 맞지 않습니다.",
+        "Account suspended." to "정지된 계정입니다.",
+        "Subscription expired." to "이용 기간이 끝났습니다.",
+        "This account is registered to another device." to "다른 기기에 등록된 계정입니다.",
+        "Too many attempts. Try again in 10 minutes." to "시도가 너무 많습니다. 10분 뒤에 다시 하세요."
+    )[m] ?: m ?: ""
+    private fun languageSwitch() = label(tr("한국어로 보기", "View in English"), 14f, BLUE, center = true).apply {
+        setPadding(0, dp(12), 0, dp(12))
+        setOnClickListener {
+            Api.prefs(this@MainActivity).edit().putString("lang", if (korean) "en" else "ko").apply()
+            render()
+        }
+    }
     private var tab = 0
     private var since = 0L
     private var shown = ""
@@ -127,7 +143,7 @@ class MainActivity : Activity() {
         } else {
             when (tab) { 0 -> home(body); 1 -> servers(body); else -> account(body) }
             val bar = LinearLayout(this).apply { setBackgroundColor(c(CARD)) }
-            listOf("홈", "서버", "계정").forEachIndexed { i, name ->
+            listOf(tr("Home", "홈"), tr("Servers", "서버"), tr("Account", "계정")).forEachIndexed { i, name ->
                 val item = label(name, 14f, if (i == tab) BLUE else SUB, i == tab, true).apply {
                     setPadding(0, dp(18), 0, dp(18))
                     setOnClickListener { tab = i; render() }
@@ -141,14 +157,14 @@ class MainActivity : Activity() {
     }
 
     private fun login(body: LinearLayout) {
-        val user = input("아이디").apply {
+        val user = input(tr("ID", "아이디")).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setText(Api.prefs(context).getString("user", ""))
         }
-        val pass = input("비밀번호").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        val pass = input(tr("Password", "비밀번호")).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
         val error = label("", 14f, "#F87171", center = true)
         lateinit var button: Button
-        button = wide("로그인") {
+        button = wide(tr("Log in", "로그인")) {
             val name = user.text.toString().trim()
             val req = JSONObject().put("username", name).put("password", pass.text.toString()).put("device_id", Api.deviceId(this))
             button.isEnabled = false
@@ -162,17 +178,18 @@ class MainActivity : Activity() {
                 } catch (e: Exception) {
                     runOnUiThread {
                         button.isEnabled = true
-                        error.text = if (e is ApiError) e.message else "서버에 연결할 수 없습니다"
+                        error.text = if (e is ApiError) serverText(e.message) else tr("Cannot reach the server", "서버에 연결할 수 없습니다")
                     }
                 }
             }
         }
         body.put(label("Bluepine", 34f, TEXT, true, true), 72)
-        body.put(label("안전한 연결을 시작하세요", 15f, SUB, center = true), 8)
+        body.put(label(tr("Start a secure connection", "안전한 연결을 시작하세요"), 15f, SUB, center = true), 8)
         body.put(user, 48)
         body.put(pass, 12)
         body.put(button, 20, -1, dp(56))
         body.put(error, 16)
+        body.put(languageSwitch(), 8)
     }
 
     private val context: Activity get() = this
@@ -185,7 +202,7 @@ class MainActivity : Activity() {
         body.put(button, 56, dp(200), dp(200))
         body.put(status, 32)
         body.put(time, 6)
-        body.put(card("🇯🇵  일본 도쿄", "VLESS + REALITY", "변경 ›").apply {
+        body.put(card(tr("🇯🇵  Tokyo, Japan", "🇯🇵  일본 도쿄"), "VLESS + REALITY", tr("Change ›", "변경 ›")).apply {
             setOnClickListener { tab = 1; render() }
         }, 40)
         update = {
@@ -195,35 +212,36 @@ class MainActivity : Activity() {
             val key = "$on $busy"
             if (key != shown) {
                 shown = key
-                status.text = if (busy) "확인 중..." else if (on) "보호됨" else "보호되지 않음"
+                status.text = if (busy) tr("Checking...", "확인 중...") else if (on) tr("Protected", "보호됨") else tr("Not protected", "보호되지 않음")
                 status.setTextColor(c(if (on) GREEN else TEXT))
-                button.text = if (on) "연결 해제" else "연결"
+                button.text = if (on) tr("Disconnect", "연결 해제") else tr("Connect", "연결")
                 button.background = shape(if (on) "#0F3D33" else "#16294D", 100, if (on) GREEN else BLUE, 6)
             }
         }
     }
 
     private fun servers(body: LinearLayout) {
-        body.put(label("서버", 24f, TEXT, true))
-        body.put(card("🇯🇵  일본", "도쿄", "✓ 선택됨", GREEN), 20)
-        body.put(card("🇸🇬  싱가포르", "준비 중", "추가 예정").apply { alpha = 0.5f }, 12)
-        body.put(card("🇺🇸  미국", "준비 중", "추가 예정").apply { alpha = 0.5f }, 12)
+        body.put(label(tr("Servers", "서버"), 24f, TEXT, true))
+        body.put(card(tr("🇯🇵  Japan", "🇯🇵  일본"), tr("Tokyo", "도쿄"), tr("✓ Selected", "✓ 선택됨"), GREEN), 20)
+        body.put(card(tr("🇸🇬  Singapore", "🇸🇬  싱가포르"), tr("Not available yet", "준비 중"), tr("Coming soon", "추가 예정")).apply { alpha = 0.5f }, 12)
+        body.put(card(tr("🇺🇸  United States", "🇺🇸  미국"), tr("Not available yet", "준비 중"), tr("Coming soon", "추가 예정")).apply { alpha = 0.5f }, 12)
     }
 
     private fun account(body: LinearLayout) {
         val expires = session?.optLong("expires") ?: 0L
         val date = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(Date(expires * 1000))
         val days = maxOf(0L, (expires - System.currentTimeMillis() / 1000 + 86399) / 86400)
-        body.put(label("계정", 24f, TEXT, true))
-        body.put(card(Api.prefs(this).getString("user", "") ?: "", "아이디"), 20)
-        body.put(card(date, "만료일", "${days}일 남음", GREEN), 12)
-        body.put(card("이 기기", "1계정당 1기기만 사용할 수 있습니다"), 12)
-        body.put(card("버전", BuildConfig.VERSION_NAME), 12)
-        body.put(wide("로그아웃", "#7F1D1D") {
-            AlertDialog.Builder(this).setMessage("로그아웃할까요?")
-                .setPositiveButton("로그아웃") { _, _ -> stopVpn(); logout() }
-                .setNegativeButton("취소", null).show()
+        body.put(label(tr("Account", "계정"), 24f, TEXT, true))
+        body.put(card(Api.prefs(this).getString("user", "") ?: "", tr("ID", "아이디")), 20)
+        body.put(card(date, tr("Expires", "만료일"), tr("$days days left", "${days}일 남음"), GREEN), 12)
+        body.put(card(tr("This device", "이 기기"), tr("One device per account", "1계정당 1기기만 사용할 수 있습니다")), 12)
+        body.put(card(tr("Version", "버전"), BuildConfig.VERSION_NAME), 12)
+        body.put(wide(tr("Log out", "로그아웃"), "#7F1D1D") {
+            AlertDialog.Builder(this).setMessage(tr("Log out?", "로그아웃할까요?"))
+                .setPositiveButton(tr("Log out", "로그아웃")) { _, _ -> stopVpn(); logout() }
+                .setNegativeButton(tr("Cancel", "취소"), null).show()
         }, 28, -1, dp(52))
+        body.put(languageSwitch(), 8)
     }
 
     private fun logout() {
@@ -252,7 +270,7 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 runOnUiThread {
                     busy = false
-                    TunnelService.message = if (e is ApiError) e.message ?: "이용할 수 없습니다" else "서버에 연결할 수 없습니다"
+                    TunnelService.message = if (e is ApiError) serverText(e.message) else tr("Cannot reach the server", "서버에 연결할 수 없습니다")
                     if (e is ApiError && e.code == 401) logout()
                 }
             }

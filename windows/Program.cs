@@ -11,7 +11,7 @@ static class Program
     static void Main()
     {
         using var one = new Mutex(true, "Bluepine.Single", out bool first);
-        if (!first) { MessageBox.Show("이미 실행 중입니다."); return; }
+        if (!first) { MessageBox.Show("Already running."); return; }
         ApplicationConfiguration.Initialize();
         Application.Run(new MainForm());
     }
@@ -69,9 +69,9 @@ class MainForm : Form
     readonly HttpClient http = new(new HttpClientHandler { UseProxy = false })
     { BaseAddress = new Uri("https://bluepine-note.duckdns.org:8443"), Timeout = TimeSpan.FromSeconds(20) };
     readonly TextBox user = new() { PlaceholderText = "ID", Width = 280 };
-    readonly TextBox pass = new() { PlaceholderText = "비밀번호", Width = 280, UseSystemPasswordChar = true };
-    readonly Button button = new() { Text = "로그인 후 연결", Width = 280, Height = 40 };
-    readonly Label status = new() { Text = "연결 안 됨", AutoSize = true };
+    readonly TextBox pass = new() { PlaceholderText = "Password", Width = 280, UseSystemPasswordChar = true };
+    readonly Button button = new() { Text = "Log in and connect", Width = 280, Height = 40 };
+    readonly Label status = new() { Text = "Not connected", AutoSize = true };
     readonly System.Windows.Forms.Timer timer = new() { Interval = 60000 };
     Process xray;
     string token;
@@ -85,13 +85,13 @@ class MainForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         var box = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, Padding = new Padding(20) };
         box.Controls.AddRange(new Control[] { user, pass, button, status,
-            new Label { Text = "서버: 일본 도쿄\n싱가포르, 미국: 추가 예정", AutoSize = true } });
+            new Label { Text = "Server: Tokyo, Japan\nSingapore, US: coming soon", AutoSize = true } });
         Controls.Add(box);
         AcceptButton = button;
-        button.Click += async (_, _) => { if (xray == null) await Connect(); else Disconnect("연결 안 됨"); };
+        button.Click += async (_, _) => { if (xray == null) await Connect(); else Disconnect("Not connected"); };
         timer.Tick += async (_, _) => await Check();
-        FormClosing += (_, _) => Disconnect("연결 안 됨");
-        SystemEvents.SessionEnding += (_, _) => Disconnect("연결 안 됨");
+        FormClosing += (_, _) => Disconnect("Not connected");
+        SystemEvents.SessionEnding += (_, _) => Disconnect("Not connected");
     }
 
     string DeviceId()
@@ -104,23 +104,23 @@ class MainForm : Form
     async Task Connect()
     {
         button.Enabled = false;
-        status.Text = "확인 중...";
+        status.Text = "Checking...";
         try
         {
             var res = await http.PostAsJsonAsync("/api/login",
                 new { username = user.Text.Trim(), password = pass.Text, device_id = DeviceId() });
             var json = JsonNode.Parse(await res.Content.ReadAsStringAsync());
-            if (!res.IsSuccessStatusCode) throw new Exception(json?["detail"]?.ToString() ?? "로그인 실패");
+            if (!res.IsSuccessStatusCode) throw new Exception(json?["detail"]?.ToString() ?? "Login failed");
             token = (string)json["token"];
             Start(json);
             SystemProxy.Enable("127.0.0.1:10809");
             pass.Clear();
             var until = DateTimeOffset.FromUnixTimeSeconds((long)json["expires"]).LocalDateTime;
-            status.Text = $"연결됨 (일본 도쿄)\n만료일: {until:yyyy-MM-dd}";
-            button.Text = "연결 해제";
+            status.Text = $"Connected (Tokyo)\nExpires: {until:yyyy-MM-dd}";
+            button.Text = "Disconnect";
             timer.Start();
         }
-        catch (Exception e) { Disconnect("연결 실패: " + e.Message); }
+        catch (Exception e) { Disconnect("Connection failed: " + e.Message); }
         finally { button.Enabled = true; }
     }
 
@@ -147,9 +147,9 @@ class MainForm : Form
         xray = p;
         p.StandardInput.Write(JsonSerializer.Serialize(config));
         p.StandardInput.Close();
-        if (p.WaitForExit(1000)) throw new Exception("Xray가 시작되지 않았습니다 (10809 포트 확인)");
+        if (p.WaitForExit(1000)) throw new Exception("Xray did not start (check port 10809)");
         p.EnableRaisingEvents = true;
-        p.Exited += (_, _) => { if (!IsDisposed) BeginInvoke(() => { if (xray == p) Disconnect("연결이 끊겼습니다"); }); };
+        p.Exited += (_, _) => { if (!IsDisposed) BeginInvoke(() => { if (xray == p) Disconnect("Connection lost"); }); };
     }
 
     async Task Check()
@@ -159,7 +159,7 @@ class MainForm : Form
             var req = new HttpRequestMessage(HttpMethod.Get, "/api/status");
             req.Headers.Add("Authorization", "Bearer " + token);
             var code = (int)(await http.SendAsync(req)).StatusCode;
-            if (code is 401 or 403) Disconnect("이용할 수 없는 계정입니다");
+            if (code is 401 or 403) Disconnect("Account not available");
         }
         catch { }
     }
@@ -172,6 +172,6 @@ class MainForm : Form
         xray = null;
         try { p?.Kill(); } catch { }
         status.Text = reason;
-        button.Text = "로그인 후 연결";
+        button.Text = "Log in and connect";
     }
 }

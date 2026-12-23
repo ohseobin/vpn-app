@@ -28,7 +28,7 @@ object Api {
             val code = h.responseCode
             val text = (if (code < 400) h.inputStream else h.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
             if (code >= 400) {
-                val msg = runCatching { JSONObject(text).getString("detail") }.getOrDefault("서버 오류 $code")
+                val msg = runCatching { JSONObject(text).getString("detail") }.getOrDefault("Server error $code")
                 throw ApiError(code, msg)
             }
             return JSONObject(text)

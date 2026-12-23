@@ -17,7 +17,7 @@ import kotlin.concurrent.thread
 class TunnelService : VpnService() {
     companion object {
         @Volatile var running = false
-        @Volatile var message = "연결 안 됨"
+        @Volatile var message = "Not connected"
     }
 
     private var tun: ParcelFileDescriptor? = null
@@ -30,7 +30,7 @@ class TunnelService : VpnService() {
                 try {
                     Api.call("/api/status", token = Api.prefs(this@TunnelService).getString("token", null))
                 } catch (e: ApiError) {
-                    if (e.code == 401 || e.code == 403) handler.post { shutdown(e.message ?: "이용할 수 없습니다") }
+                    if (e.code == 401 || e.code == 403) handler.post { shutdown(e.message ?: "Not available") }
                 } catch (_: Exception) {
                 }
             }
@@ -40,12 +40,12 @@ class TunnelService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "stop") {
-            shutdown("연결 안 됨")
+            shutdown("Not connected")
             return START_NOT_STICKY
         }
         val config = intent?.getStringExtra("config")
         if (config == null) {
-            shutdown("연결 안 됨")
+            shutdown("Not connected")
             return START_NOT_STICKY
         }
         if (running) return START_NOT_STICKY
@@ -56,7 +56,7 @@ class TunnelService : VpnService() {
                 .addAddress("fd00::2", 126).addRoute("::", 0)
                 .addDnsServer("1.1.1.1")
                 .addDisallowedApplication(packageName)
-                .establish() ?: throw IllegalStateException("VPN 권한이 없습니다")
+                .establish() ?: throw IllegalStateException("VPN permission missing")
             Libv2ray.initCoreEnv(filesDir.absolutePath, "")
             val c = Libv2ray.newCoreController(object : CoreCallbackHandler {
                 override fun startup() = 0L
@@ -66,10 +66,10 @@ class TunnelService : VpnService() {
             core = c
             c.startLoop(config, tun!!.fd)
             running = true
-            message = "연결됨 (일본 도쿄)"
+            message = "Connected (Tokyo)"
             handler.postDelayed(check, 60000)
         } catch (e: Exception) {
-            shutdown("연결 실패: ${e.message}")
+            shutdown("Connection failed: ${e.message}")
         }
         return START_NOT_STICKY
     }
@@ -80,7 +80,7 @@ class TunnelService : VpnService() {
                 .createNotificationChannel(NotificationChannel("vpn", "VPN", NotificationManager.IMPORTANCE_LOW))
             Notification.Builder(this, "vpn")
         } else @Suppress("DEPRECATION") Notification.Builder(this)
-        return b.setContentTitle("Bluepine VPN 사용 중").setSmallIcon(android.R.drawable.ic_lock_lock).build()
+        return b.setContentTitle("Bluepine VPN is on").setSmallIcon(android.R.drawable.ic_lock_lock).build()
     }
 
     private fun shutdown(reason: String) {
@@ -95,10 +95,10 @@ class TunnelService : VpnService() {
         stopSelf()
     }
 
-    override fun onRevoke() = shutdown("연결이 해제됐습니다")
+    override fun onRevoke() = shutdown("Disconnected")
 
     override fun onDestroy() {
-        if (running) shutdown("연결 안 됨")
+        if (running) shutdown("Not connected")
         super.onDestroy()
     }
 }
