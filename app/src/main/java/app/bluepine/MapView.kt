@@ -14,6 +14,7 @@ import kotlin.math.sin
 
 /** 동아시아 지도 위에서 캐릭터(솔방울이)가 도쿄까지 선을 이어 준다. */
 class MapView(context: Context) : View(context) {
+    var city = "Tokyo"
     var connected = false
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -58,7 +59,7 @@ class MapView(context: Context) : View(context) {
         paint.color = Color.parseColor("#3B82F6"); c.drawCircle(sx, sy, 5 * d, paint)
         paint.color = Color.parseColor(if (connected) "#34D399" else "#8B9BB4"); c.drawCircle(ex, ey, 6 * d, paint)
         paint.textSize = 12 * d; paint.textAlign = Paint.Align.CENTER; paint.color = Color.parseColor("#F1F5F9")
-        c.drawText("Tokyo", ex, ey + 22 * d, paint)
+        c.drawText(city, ex, ey + 22 * d, paint)
 
         // 연결되면 선을 따라 날아가고, 아니면 출발지 옆에서 잔다.
         if (connected) {

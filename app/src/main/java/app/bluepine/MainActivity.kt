@@ -56,6 +56,25 @@ class MainActivity : Activity() {
     private var awgUp = false
     private var awgMessage: String? = null
     private val protocolId get() = Api.prefs(this).getString("protocol", "reality") ?: "reality"
+    private val location get() = Api.prefs(this).getString("location", "tokyo") ?: "tokyo"
+
+    /** (id, 국기, 영어 이름, 한국어 이름) */
+    private fun places(): List<List<String>> {
+        val nodes = session?.optJSONArray("nodes")
+        val extra = (0 until (nodes?.length() ?: 0)).map { i ->
+            val n = nodes!!.getJSONObject(i)
+            when (val id = n.getString("id")) {
+                "sg" -> listOf(id, "🇸🇬", "Singapore", "싱가포르")
+                "us" -> listOf(id, "🇺🇸", "United States", "미국")
+                "hk" -> listOf(id, "🇭🇰", "Hong Kong", "홍콩")
+                else -> listOf(id, "🌐", n.getString("name"), n.getString("name"))
+            }
+        }
+        return listOf(listOf("tokyo", "🇯🇵", "Japan", "일본")) + extra
+    }
+
+    private val place get() = places().let { l -> l.firstOrNull { it[0] == location } ?: l[0] }
+
     private val useAwg get() = protocolId == "awg"
     private val auto get() = protocolId == "auto"
     private val protocolName get() = when (protocolId) {
@@ -244,11 +263,12 @@ class MainActivity : Activity() {
         val button = label("", 22f, TEXT, true, true).apply { setOnClickListener { toggle() } }
         body.put(label("Bluepine", 22f, TEXT, true, true))
         val map = MapView(this)
+        map.city = if (place[0] == "tokyo") "Tokyo" else place[2]
         body.put(map, 16, -1, dp(220))
         body.put(button, 24, dp(132), dp(132))
         body.put(status, 16)
         body.put(time, 6)
-        body.put(card(tr("🇯🇵  Tokyo, Japan", "🇯🇵  일본 도쿄"), protocolName, tr("Change ›", "변경 ›")).apply {
+        body.put(card(place[1] + "  " + tr(place[2], place[3]), protocolName, tr("Change ›", "변경 ›")).apply {
             setOnClickListener { tab = 1; render() }
         }, 24)
         update = {
@@ -269,9 +289,18 @@ class MainActivity : Activity() {
 
     private fun servers(body: LinearLayout) {
         body.put(label(tr("Servers", "서버"), 24f, TEXT, true))
-        body.put(card(tr("🇯🇵  Japan", "🇯🇵  일본"), tr("Tokyo", "도쿄"), tr("✓ Selected", "✓ 선택됨"), GREEN), 20)
-        body.put(card(tr("🇸🇬  Singapore", "🇸🇬  싱가포르"), tr("Not available yet", "준비 중"), tr("Coming soon", "추가 예정")).apply { alpha = 0.5f }, 12)
-        body.put(card(tr("🇺🇸  United States", "🇺🇸  미국"), tr("Not available yet", "준비 중"), tr("Coming soon", "추가 예정")).apply { alpha = 0.5f }, 12)
+        places().forEachIndexed { i, x ->
+            val selected = x[0] == place[0]
+            body.put(card(x[1] + "  " + tr(x[2], x[3]), if (x[0] == "tokyo") tr("Tokyo", "도쿄") else "", if (selected) tr("✓ Selected", "✓ 선택됨") else "", GREEN).apply {
+                setOnClickListener {
+                    if (connected) Toast.makeText(context, tr("Disconnect first", "먼저 연결을 해제하세요"), Toast.LENGTH_SHORT).show()
+                    else {
+                        Api.prefs(context).edit().putString("location", x[0]).apply()
+                        render()
+                    }
+                }
+            }, if (i == 0) 20 else 12)
+        }
         protocol(body)
     }
 
@@ -336,7 +365,7 @@ class MainActivity : Activity() {
                 val r = Api.call("/api/status", token = token)
                 runOnUiThread {
                     busy = false
-                    session?.put("expires", r.getLong("expires"))?.apply { if (r.has("ssUser")) put("ssUser", r.get("ssUser")); r.optJSONObject("server")?.let { put("server", it) } }?.let { Api.prefs(this).edit().putString("session", it.toString()).apply() }
+                    session?.put("expires", r.getLong("expires"))?.apply { if (r.has("ssUser")) put("ssUser", r.get("ssUser")); r.optJSONObject("server")?.let { put("server", it) }; r.optJSONArray("nodes")?.let { put("nodes", it) } }?.let { Api.prefs(this).edit().putString("session", it.toString()).apply() }
                     val ask = VpnService.prepare(this)
                     if (ask != null) startActivityForResult(ask, 1) else connect()
                 }
@@ -355,7 +384,7 @@ class MainActivity : Activity() {
     }
 
     private fun connect() {
-        val s = session ?: return
+        val s = located(session ?: return, location)
         if (useAwg) {
             if (s.isNull("awg")) {
                 TunnelService.message = tr("Log out and log in again to use AmneziaWG", "AmneziaWG는 로그아웃 후 다시 로그인하세요")

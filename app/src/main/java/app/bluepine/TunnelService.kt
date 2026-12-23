@@ -66,7 +66,7 @@ class TunnelService : VpnService() {
             core = c
             c.startLoop(config, tun!!.fd)
             running = true
-            message = "Connected (Tokyo)"
+            message = "Connected"
             handler.postDelayed(check, 60000)
             val next = intent.getStringArrayListExtra("next") ?: arrayListOf()
             val awg = intent.getStringExtra("fallback")

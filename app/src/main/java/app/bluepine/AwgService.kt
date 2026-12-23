@@ -74,7 +74,7 @@ class AwgService : Service() {
             report("Optimizing connection...")
             if (passesTraffic()) {
                 prefs.edit().putInt("variant", i).apply()
-                report("Connected (Tokyo)")
+                report("Connected")
                 handler.removeCallbacks(check)
                 handler.postDelayed(check, 60000)
                 return
@@ -137,7 +137,7 @@ class AwgService : Service() {
                 cancelled = true
                 worker.execute { down("Not connected") }
             }
-            else -> if (up) report("Connected (Tokyo)") else { report("Not connected"); stopSelf() }
+            else -> if (up) report("Connected") else { report("Not connected"); stopSelf() }
         }
         return START_NOT_STICKY
     }

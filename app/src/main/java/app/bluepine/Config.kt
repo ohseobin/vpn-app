@@ -81,3 +81,18 @@ fun ssConfig(login: JSONObject): String? {
             "method" to x.getString("method"), "password" to x.getString("password") + ":" + user)
     ))
 }
+
+/** 고른 지역에 맞게 로그인 정보를 바꾼다. 목록에 없으면 도쿄. */
+fun located(login: JSONObject, location: String): JSONObject {
+    val nodes = login.optJSONArray("nodes") ?: return login
+    val n = (0 until nodes.length()).map { nodes.getJSONObject(it) }.firstOrNull { it.getString("id") == location } ?: return login
+    val out = JSONObject(login.toString()).put("server", n)
+    out.put("ssUser", n.optString("ssUser"))
+    val a = login.optJSONObject("awg")
+    val na = n.optJSONObject("awg")
+    if (a != null && na != null) out.put("awg", obj(
+        "privateKey" to a.getString("privateKey"), "address" to a.getString("address"),
+        "serverKey" to na.getString("serverKey"), "endpoint" to na.getString("endpoint"), "params" to na.getJSONObject("params")
+    )) else out.remove("awg")
+    return out
+}

@@ -1,0 +1,30 @@
+#!/bin/bash
+# 맥에서 실행: 싱가포르·미국 서버를 설치하고 도쿄에 등록한다. 여러 번 실행해도 된다.
+set -e
+cd ~/Downloads
+API=https://bluepine-note.duckdns.org:8443
+TOKYO=52.193.167.241
+findkey() { ls LightsailDefaultKey-$1*.pem 2>/dev/null | head -1; }
+TK=$(findkey ap-northeast-1)
+for r in ap-northeast-1 ap-southeast-1 us-west-2; do
+  [ -n "$(findkey $r)" ] || { echo "SSH 키가 없어요: $r (AWS에서 다운로드)"; exit 1; }
+  chmod 600 "$(findkey $r)"
+done
+O="-o StrictHostKeyChecking=accept-new"
+scp $O -i "$TK" vpn-nodes.zip ubuntu@$TOKYO:/tmp/
+ssh $O -i "$TK" ubuntu@$TOKYO 'rm -rf ~/up && mkdir ~/up && cd ~/up && python3 -m zipfile -e /tmp/vpn-nodes.zip . && sudo cp /opt/vpn/app.py /opt/vpn/app.py.bak && sudo cp app.py /opt/vpn/app.py && sudo systemctl restart vpn-api && sleep 3 && systemctl is-active vpn-api'
+
+setup() { # ID 이름 IP 리전
+  echo "== $2 설치 중 (몇 분 걸려요) =="
+  K=$(findkey $4); TOKEN=$(openssl rand -hex 32)
+  scp $O -i "$K" vpn-nodes.zip ubuntu@$3:/tmp/
+  # 이미 설치된 서버는 기존 토큰을 다시 쓴다
+  ssh $O -i "$K" ubuntu@$3 "T=\$(sudo sed -n 's/^NODE_TOKEN=//p' /etc/vpn-node.env 2>/dev/null); rm -rf ~/node && mkdir ~/node && cd ~/node && python3 -m zipfile -e /tmp/vpn-nodes.zip . && sudo bash install-node.sh $1 '$2' $3 \${T:-$TOKEN} $API"
+  scp $O -i "$K" ubuntu@$3:/tmp/node.json ./node-$1.json
+  scp $O -i "$TK" node-$1.json ubuntu@$TOKYO:/tmp/node.json
+  ssh $O -i "$TK" ubuntu@$TOKYO 'sudo python3 ~/up/register.py && rm -f /tmp/node.json'
+  rm -f node-$1.json
+}
+setup sg Singapore 13.212.215.142 ap-southeast-1
+setup us 'United States' 52.38.37.11 us-west-2
+echo "완료"
