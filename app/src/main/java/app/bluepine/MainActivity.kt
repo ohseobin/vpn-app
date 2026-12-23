@@ -55,9 +55,19 @@ class MainActivity : Activity() {
     private var tab = 0
     private var awgUp = false
     private var awgMessage: String? = null
-    private val useAwg get() = Api.prefs(this).getString("protocol", "reality") == "awg"
-    private val auto get() = Api.prefs(this).getString("protocol", "reality") == "auto"
-    private val useHy get() = Api.prefs(this).getString("protocol", "reality") == "hy2"
+    private val protocolId get() = Api.prefs(this).getString("protocol", "reality") ?: "reality"
+    private val useAwg get() = protocolId == "awg"
+    private val auto get() = protocolId == "auto"
+    private val protocolName get() = when (protocolId) {
+        "auto" -> tr("Auto", "자동")
+        "pine" -> "Pinecone"
+        "hy2" -> "Hysteria2"
+        "xhttp" -> "XHTTP + REALITY"
+        "frag" -> "REALITY + Fragment"
+        "ss" -> "Shadowsocks 2022"
+        "awg" -> "AmneziaWG"
+        else -> "VLESS + REALITY"
+    }
     private val connected get() = TunnelService.running || awgUp
 
     private val awgState = object : BroadcastReceiver() {
@@ -238,7 +248,7 @@ class MainActivity : Activity() {
         body.put(button, 24, dp(132), dp(132))
         body.put(status, 16)
         body.put(time, 6)
-        body.put(card(tr("🇯🇵  Tokyo, Japan", "🇯🇵  일본 도쿄"), if (auto) tr("Auto", "자동") else if (useHy) "Hysteria2" else if (useAwg) "AmneziaWG" else "VLESS + REALITY", tr("Change ›", "변경 ›")).apply {
+        body.put(card(tr("🇯🇵  Tokyo, Japan", "🇯🇵  일본 도쿄"), protocolName, tr("Change ›", "변경 ›")).apply {
             setOnClickListener { tab = 1; render() }
         }, 24)
         update = {
@@ -268,6 +278,10 @@ class MainActivity : Activity() {
     private fun protocol(body: LinearLayout) {
         body.put(label(tr("Protocol", "프로토콜"), 18f, TEXT, true), 28)
         listOf(Triple("auto", tr("Auto", "자동"), tr("Switches if one is blocked", "막히면 다른 방식으로")),
+            Triple("pine", "Pinecone", tr("Our own mode for strict networks", "자체 방식, 강한 차단용")),
+            Triple("xhttp", "XHTTP + REALITY", tr("Looks like normal web traffic", "일반 웹처럼 보임")),
+            Triple("frag", "REALITY + Fragment", tr("Splits the TLS hello", "TLS 인사를 잘게 나눔")),
+            Triple("ss", "Shadowsocks 2022", tr("Light; often blocked in China", "가벼움, 중국에선 자주 막힘")),
             Triple("hy2", "Hysteria2", tr("Fast on unstable networks, UDP", "불안정한 망에서 빠름")),
             Triple("reality", "VLESS + REALITY", tr("Default", "기본")),
             Triple("awg", "AmneziaWG", tr("UDP, often faster", "UDP 방식"))).forEach { (id, name, sub) ->
@@ -322,7 +336,7 @@ class MainActivity : Activity() {
                 val r = Api.call("/api/status", token = token)
                 runOnUiThread {
                     busy = false
-                    session?.put("expires", r.getLong("expires"))?.apply { r.optJSONObject("server")?.let { put("server", it) } }?.let { Api.prefs(this).edit().putString("session", it.toString()).apply() }
+                    session?.put("expires", r.getLong("expires"))?.apply { if (r.has("ssUser")) put("ssUser", r.get("ssUser")); r.optJSONObject("server")?.let { put("server", it) } }?.let { Api.prefs(this).edit().putString("session", it.toString()).apply() }
                     val ask = VpnService.prepare(this)
                     if (ask != null) startActivityForResult(ask, 1) else connect()
                 }
@@ -353,14 +367,23 @@ class MainActivity : Activity() {
             return
         }
         val hy = hysteriaConfig(s)
-        if (useHy && hy == null) {
-            TunnelService.message = tr("Hysteria2 is not available on this server yet", "서버에 Hysteria2가 아직 없어요")
+        val pine = xhttpConfig(s, true)
+        val chosen = when (protocolId) {
+            "pine" -> pine
+            "hy2" -> hy
+            "xhttp" -> xhttpConfig(s)
+            "frag" -> xrayConfig(s, true)
+            "ss" -> ssConfig(s)
+            else -> xrayConfig(s)
+        }
+        if (chosen == null) {
+            TunnelService.message = tr("Not available yet. Log out and log in again.", "로그아웃 후 다시 로그인해 주세요")
             awgMessage = null
             return
         }
-        val i = Intent(this, TunnelService::class.java).putExtra("config", if (useHy) hy else xrayConfig(s))
+        val i = Intent(this, TunnelService::class.java).putExtra("config", chosen)
         if (auto) {
-            i.putExtra("next", ArrayList(listOfNotNull(hy)))
+            i.putExtra("next", ArrayList(listOfNotNull(xrayConfig(s, true), pine, xhttpConfig(s), hy, ssConfig(s))))
             if (!s.isNull("awg")) i.putExtra("fallback", awgConfig(s))
             i.putExtra("token", Api.prefs(this).getString("token", null))
         }

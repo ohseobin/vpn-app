@@ -6,10 +6,10 @@ import org.json.JSONObject
 private fun obj(vararg p: Pair<String, Any>) = JSONObject().apply { p.forEach { put(it.first, it.second) } }
 private fun arr(vararg v: Any) = JSONArray().apply { v.forEach { put(it) } }
 
-private fun full(outbound: JSONObject) = obj(
+private fun full(vararg outbounds: JSONObject) = obj(
     "log" to obj("loglevel" to "warning"),
     "inbounds" to arr(obj("tag" to "tun", "protocol" to "tun", "port" to 0, "settings" to obj("name" to "xray0", "MTU" to 1500))),
-    "outbounds" to arr(outbound)
+    "outbounds" to arr(*outbounds)
 ).toString()
 
 /** 서버에 Hysteria2가 없으면 null. */
@@ -27,17 +27,57 @@ fun hysteriaConfig(login: JSONObject): String? {
     ))
 }
 
-fun xrayConfig(login: JSONObject): String {
+private fun reality(s: JSONObject) = obj(
+    "serverName" to s.getString("sni"), "publicKey" to s.getString("publicKey"),
+    "shortId" to s.getString("shortId"), "fingerprint" to s.getString("fingerprint")
+)
+
+/** TLS 첫 인사를 잘게 나눠 보내는 출구. 다른 출구가 dialerProxy로 거쳐 간다. */
+private fun fragment() = obj(
+    "tag" to "frag", "protocol" to "freedom",
+    "settings" to obj("fragment" to obj("packets" to "tlshello", "length" to "100-200", "interval" to "10-20"))
+)
+
+private fun vless(login: JSONObject, port: Int, flow: String?, stream: JSONObject) = obj(
+    "protocol" to "vless",
+    "settings" to obj(
+        "address" to login.getJSONObject("server").getString("address"), "port" to port,
+        "id" to login.getString("uuid"), "encryption" to "none"
+    ).apply { if (flow != null) put("flow", flow) },
+    "streamSettings" to stream
+)
+
+fun xrayConfig(login: JSONObject, split: Boolean = false): String {
     val s = login.getJSONObject("server")
-    val user = obj("id" to login.getString("uuid"), "encryption" to "none", "flow" to s.getString("flow"))
-    val server = obj("address" to s.getString("address"), "port" to s.getInt("port"), "users" to arr(user))
-    val reality = obj(
-        "serverName" to s.getString("sni"), "publicKey" to s.getString("publicKey"),
-        "shortId" to s.getString("shortId"), "fingerprint" to s.getString("fingerprint")
-    )
+    val stream = obj("network" to "tcp", "security" to "reality", "realitySettings" to reality(s))
+    if (split) stream.put("sockopt", obj("dialerProxy" to "frag"))
+    val out = vless(login, s.getInt("port"), s.getString("flow"), stream)
+    return if (split) full(out, fragment()) else full(out)
+}
+
+/** XHTTP+REALITY. pinecone이면 조각내기와 긴 패딩을 더한 자체 방식. 서버에 없으면 null. */
+fun xhttpConfig(login: JSONObject, pinecone: Boolean = false): String? {
+    val s = login.getJSONObject("server")
+    val x = s.optJSONObject("xhttp") ?: return null
+    val settings = obj("path" to x.getString("path"))
+    val stream = obj("network" to "xhttp", "security" to "reality", "realitySettings" to reality(s), "xhttpSettings" to settings)
+    if (pinecone) {
+        settings.put("mode", "packet-up").put("extra", obj("xPaddingBytes" to "400-900"))
+        stream.put("sockopt", obj("dialerProxy" to "frag"))
+    }
+    val out = vless(login, x.getInt("port"), null, stream)
+    return if (pinecone) full(out, fragment()) else full(out)
+}
+
+/** Shadowsocks 2022. 서버에 없으면 null. */
+fun ssConfig(login: JSONObject): String? {
+    val s = login.getJSONObject("server")
+    val x = s.optJSONObject("ss") ?: return null
+    val user = login.optString("ssUser")
+    if (user.isEmpty() || user == "null") return null
     return full(obj(
-        "protocol" to "vless",
-        "settings" to obj("vnext" to arr(server)),
-        "streamSettings" to obj("network" to "tcp", "security" to "reality", "realitySettings" to reality)
+        "protocol" to "shadowsocks",
+        "settings" to obj("address" to s.getString("address"), "port" to x.getInt("port"),
+            "method" to x.getString("method"), "password" to x.getString("password") + ":" + user)
     ))
 }
