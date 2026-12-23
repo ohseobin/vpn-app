@@ -12,6 +12,7 @@ android {
         buildConfigField("String", "API", "\"https://bluepine-note.duckdns.org:8443\"")
     }
     buildFeatures { buildConfig = true }
+    packaging { resources { excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF" } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
