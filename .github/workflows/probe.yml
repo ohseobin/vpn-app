@@ -10,4 +10,4 @@ jobs:
           curl -fsS -o a.aar $B/$V/amneziawg-android-$V.aar
           unzip -q a.aar -d a; ls -R a/jni; cat a/AndroidManifest.xml
           mkdir c; cd c; unzip -q ../a/classes.jar
-          for k in backend.GoBackend 'backend.GoBackend$VpnService' backend.Tunnel 'backend.Tunnel$State' backend.Backend config.Config; do javap -cp . "org.amnezia.awg.$k"; done
+          for k in backend.AbstractBackend 'backend.AbstractBackend$VpnService' backend.TunnelActionHandler backend.Tunnel 'backend.Tunnel$State' backend.Backend 'backend.Backend$BackendMode' config.Config; do javap -cp . "org.amnezia.awg.$k" || true; done; ls org/amnezia/awg/backend org/amnezia/awg/config
