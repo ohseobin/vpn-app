@@ -264,6 +264,7 @@ class MainActivity : Activity() {
         val button = label("", 22f, TEXT, true, true).apply { setOnClickListener { toggle() } }
         body.put(label("Bluepine", 22f, TEXT, true, true))
         val map = MapView(this)
+        map.location = place[0]
         map.city = if (place[0] == "tokyo") "Tokyo" else place[2]
         body.put(map, 16, -1, dp(220))
         body.put(button, 24, dp(132), dp(132))
