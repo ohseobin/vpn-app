@@ -1,18 +1,20 @@
 package app.bluepine
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.view.Gravity
-import android.view.View
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.InputType
+import android.view.Gravity
+import android.view.View
 import android.widget.*
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -20,19 +22,32 @@ import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
 
-class MainActivity : Activity() {
-    private lateinit var user: EditText
-    private lateinit var pass: EditText
-    private lateinit var button: Button
-    private lateinit var status: TextView
-    private val handler = Handler(Looper.getMainLooper())
-    private var config: String? = null
-    private var expires = ""
-    private var busy = false
+private const val BG = "#0B1220"
+private const val CARD = "#162033"
+private const val LINE = "#26344D"
+private const val TEXT = "#F1F5F9"
+private const val SUB = "#8B9BB4"
+private const val BLUE = "#3B82F6"
+private const val GREEN = "#34D399"
 
-    private lateinit var form: LinearLayout
-    private lateinit var detail: TextView
+class MainActivity : Activity() {
+    private val handler = Handler(Looper.getMainLooper())
+    private var busy = false
+    private var tab = 0
+    private var since = 0L
     private var shown = ""
+    private var update: () -> Unit = {}
+
+    private val refresh = object : Runnable {
+        override fun run() {
+            if (!TunnelService.running) since = 0L else if (since == 0L) since = SystemClock.elapsedRealtime()
+            update()
+            handler.postDelayed(this, 500)
+        }
+    }
+
+    private val session: JSONObject?
+        get() = Api.prefs(this).getString("session", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun c(hex: String) = Color.parseColor(hex)
@@ -43,121 +58,202 @@ class MainActivity : Activity() {
         if (stroke != null) setStroke(dp(width), c(stroke))
     }
 
-    private fun label(t: String, size: Float, color: String, bold: Boolean = false) = TextView(this).apply {
+    private fun label(t: String, size: Float = 15f, color: String = TEXT, bold: Boolean = false, center: Boolean = false) =
+        TextView(this).apply {
+            text = t
+            textSize = size
+            setTextColor(c(color))
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+            if (center) gravity = Gravity.CENTER
+        }
+
+    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+    private fun LinearLayout.put(v: View, top: Int = 0, w: Int = -1, h: Int = -2) {
+        addView(v, LinearLayout.LayoutParams(w, h).apply { topMargin = dp(top); gravity = Gravity.CENTER_HORIZONTAL })
+    }
+
+    private fun card(title: String, sub: String, right: String = "", color: String = SUB) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = shape(CARD, 16, LINE)
+        setPadding(dp(18), dp(16), dp(18), dp(16))
+        val texts = column()
+        texts.put(label(title, 16f, TEXT, true))
+        texts.put(label(sub, 13f, SUB), 2)
+        addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(label(right, 14f, color, true))
+    }
+
+    private fun wide(t: String, fill: String = BLUE, action: () -> Unit) = Button(this).apply {
         text = t
-        textSize = size
-        setTextColor(c(color))
-        gravity = Gravity.CENTER
-        if (bold) typeface = Typeface.DEFAULT_BOLD
+        isAllCaps = false
+        textSize = 16f
+        setTextColor(Color.WHITE)
+        background = shape(fill, 16)
+        stateListAnimator = null
+        setOnClickListener { action() }
     }
 
     private fun input(h: String) = EditText(this).apply {
         hint = h
         setSingleLine()
         textSize = 16f
-        setTextColor(c("#F1F5F9"))
-        setHintTextColor(c("#64748B"))
-        background = shape("#1E293B", 14, "#334155")
+        setTextColor(c(TEXT))
+        setHintTextColor(c(SUB))
+        background = shape(CARD, 14, LINE)
         setPadding(dp(18), dp(16), dp(18), dp(16))
-    }
-
-    private fun LinearLayout.put(v: View, top: Int, w: Int = -1, h: Int = -2) {
-        addView(v, LinearLayout.LayoutParams(w, h).apply { topMargin = dp(top); gravity = Gravity.CENTER_HORIZONTAL })
-    }
-
-    private val refresh = object : Runnable {
-        override fun run() {
-            val on = TunnelService.running
-            val now = "$on $busy ${TunnelService.message} $expires"
-            if (now != shown) {
-                shown = now
-                status.text = TunnelService.message
-                status.setTextColor(c(if (on) "#34D399" else "#CBD5E1"))
-                detail.text = if (expires.isEmpty()) "" else "만료일 $expires"
-                button.text = if (busy) "확인 중" else if (on) "해제" else "연결"
-                button.background = shape(if (on) "#064E3B" else "#1E3A8A", 90, if (on) "#34D399" else "#60A5FA", 4)
-                button.isEnabled = !busy
-                form.visibility = if (on) View.GONE else View.VISIBLE
-            }
-            handler.postDelayed(this, 300)
-        }
     }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        window.statusBarColor = c("#0F172A")
-        window.navigationBarColor = c("#0F172A")
-        user = input("아이디").apply {
+        window.statusBarColor = c(BG)
+        window.navigationBarColor = c(BG)
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 2)
+        render()
+    }
+
+    override fun onResume() { super.onResume(); handler.post(refresh) }
+    override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
+
+    private fun render() {
+        shown = ""
+        update = {}
+        val root = column().apply { setBackgroundColor(c(BG)); fitsSystemWindows = true }
+        val body = column().apply { setPadding(dp(24), dp(20), dp(24), dp(20)) }
+        val scroll = ScrollView(this).apply { isFillViewport = true; addView(body) }
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (session == null) {
+            login(body)
+        } else {
+            when (tab) { 0 -> home(body); 1 -> servers(body); else -> account(body) }
+            val bar = LinearLayout(this).apply { setBackgroundColor(c(CARD)) }
+            listOf("홈", "서버", "계정").forEachIndexed { i, name ->
+                val item = label(name, 14f, if (i == tab) BLUE else SUB, i == tab, true).apply {
+                    setPadding(0, dp(18), 0, dp(18))
+                    setOnClickListener { tab = i; render() }
+                }
+                bar.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            root.addView(bar)
+        }
+        setContentView(root)
+        update()
+    }
+
+    private fun login(body: LinearLayout) {
+        val user = input("아이디").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setText(Api.prefs(context).getString("user", ""))
         }
-        pass = input("비밀번호").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
-        status = label("", 20f, "#CBD5E1", true)
-        detail = label("", 14f, "#94A3B8")
-        button = Button(this).apply {
-            textSize = 26f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            stateListAnimator = null
-            setOnClickListener { toggle() }
+        val pass = input("비밀번호").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        val error = label("", 14f, "#F87171", center = true)
+        lateinit var button: Button
+        button = wide("로그인") {
+            val name = user.text.toString().trim()
+            val req = JSONObject().put("username", name).put("password", pass.text.toString()).put("device_id", Api.deviceId(this))
+            button.isEnabled = false
+            error.text = ""
+            thread {
+                try {
+                    val r = Api.call("/api/login", req)
+                    Api.prefs(this).edit().putString("user", name).putString("token", r.getString("token"))
+                        .putString("session", r.toString()).apply()
+                    runOnUiThread { tab = 0; render() }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        button.isEnabled = true
+                        error.text = if (e is ApiError) e.message else "서버에 연결할 수 없습니다"
+                    }
+                }
+            }
         }
-        form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        form.put(user, 0)
-        form.put(pass, 12)
-
-        val server = label("🇯🇵  일본 도쿄", 16f, "#F1F5F9", true).apply {
-            background = shape("#1E293B", 14)
-            setPadding(0, dp(16), 0, dp(16))
-        }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(28), dp(28), dp(28), dp(28))
-        }
-        box.put(label("Bluepine", 24f, "#F1F5F9", true), 8)
-        box.put(button, 36, dp(180), dp(180))
-        box.put(status, 24)
-        box.put(detail, 6)
-        box.put(form, 28)
-        box.put(server, 20)
-        box.put(label("싱가포르 · 미국 추가 예정", 13f, "#64748B"), 10)
-        setContentView(ScrollView(this).apply {
-            setBackgroundColor(c("#0F172A"))
-            isFillViewport = true
-            fitsSystemWindows = true
-            addView(box)
-        })
-        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 2)
+        body.put(label("Bluepine", 34f, TEXT, true, true), 72)
+        body.put(label("안전한 연결을 시작하세요", 15f, SUB, center = true), 8)
+        body.put(user, 48)
+        body.put(pass, 12)
+        body.put(button, 20, -1, dp(56))
+        body.put(error, 16)
     }
 
     private val context: Activity get() = this
 
-    override fun onResume() { super.onResume(); shown = ""; handler.post(refresh) }
-    override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
+    private fun home(body: LinearLayout) {
+        val status = label("", 22f, TEXT, true, true)
+        val time = label("", 15f, SUB, center = true)
+        val button = label("", 22f, TEXT, true, true).apply { setOnClickListener { toggle() } }
+        body.put(label("Bluepine", 22f, TEXT, true, true))
+        body.put(button, 56, dp(200), dp(200))
+        body.put(status, 32)
+        body.put(time, 6)
+        body.put(card("🇯🇵  일본 도쿄", "VLESS + REALITY", "변경 ›").apply {
+            setOnClickListener { tab = 1; render() }
+        }, 40)
+        update = {
+            val on = TunnelService.running
+            val t = if (on) (SystemClock.elapsedRealtime() - since) / 1000 else 0L
+            time.text = if (on) String.format(Locale.US, "%02d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) else TunnelService.message
+            val key = "$on $busy"
+            if (key != shown) {
+                shown = key
+                status.text = if (busy) "확인 중..." else if (on) "보호됨" else "보호되지 않음"
+                status.setTextColor(c(if (on) GREEN else TEXT))
+                button.text = if (on) "연결 해제" else "연결"
+                button.background = shape(if (on) "#0F3D33" else "#16294D", 100, if (on) GREEN else BLUE, 6)
+            }
+        }
+    }
+
+    private fun servers(body: LinearLayout) {
+        body.put(label("서버", 24f, TEXT, true))
+        body.put(card("🇯🇵  일본", "도쿄", "✓ 선택됨", GREEN), 20)
+        body.put(card("🇸🇬  싱가포르", "준비 중", "추가 예정").apply { alpha = 0.5f }, 12)
+        body.put(card("🇺🇸  미국", "준비 중", "추가 예정").apply { alpha = 0.5f }, 12)
+    }
+
+    private fun account(body: LinearLayout) {
+        val expires = session?.optLong("expires") ?: 0L
+        val date = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(Date(expires * 1000))
+        val days = maxOf(0L, (expires - System.currentTimeMillis() / 1000 + 86399) / 86400)
+        body.put(label("계정", 24f, TEXT, true))
+        body.put(card(Api.prefs(this).getString("user", "") ?: "", "아이디"), 20)
+        body.put(card(date, "만료일", "${days}일 남음", GREEN), 12)
+        body.put(card("이 기기", "1계정당 1기기만 사용할 수 있습니다"), 12)
+        body.put(card("버전", BuildConfig.VERSION_NAME), 12)
+        body.put(wide("로그아웃", "#7F1D1D") {
+            AlertDialog.Builder(this).setMessage("로그아웃할까요?")
+                .setPositiveButton("로그아웃") { _, _ -> stopVpn(); logout() }
+                .setNegativeButton("취소", null).show()
+        }, 28, -1, dp(52))
+    }
+
+    private fun logout() {
+        Api.prefs(this).edit().remove("session").remove("token").apply()
+        render()
+    }
+
+    private fun stopVpn() {
+        if (TunnelService.running) startService(Intent(this, TunnelService::class.java).setAction("stop"))
+    }
 
     private fun toggle() {
-        if (TunnelService.running) {
-            startService(Intent(this, TunnelService::class.java).setAction("stop"))
-            return
-        }
-        val name = user.text.toString().trim()
-        val body = JSONObject().put("username", name).put("password", pass.text.toString()).put("device_id", Api.deviceId(this))
+        if (TunnelService.running) return stopVpn()
+        if (busy) return
         busy = true
+        val token = Api.prefs(this).getString("token", null)
         thread {
             try {
-                val r = Api.call("/api/login", body)
-                Api.prefs(this).edit().putString("user", name).putString("token", r.getString("token")).apply()
+                val r = Api.call("/api/status", token = token)
                 runOnUiThread {
                     busy = false
-                    pass.setText("")
-                    config = xrayConfig(r)
-                    expires = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(Date(r.getLong("expires") * 1000))
+                    session?.put("expires", r.getLong("expires"))?.let { Api.prefs(this).edit().putString("session", it.toString()).apply() }
                     val ask = VpnService.prepare(this)
                     if (ask != null) startActivityForResult(ask, 1) else connect()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
                     busy = false
-                    TunnelService.message = if (e is ApiError) e.message ?: "로그인 실패" else "서버에 연결할 수 없습니다"
+                    TunnelService.message = if (e is ApiError) e.message ?: "이용할 수 없습니다" else "서버에 연결할 수 없습니다"
+                    if (e is ApiError && e.code == 401) logout()
                 }
             }
         }
@@ -168,7 +264,8 @@ class MainActivity : Activity() {
     }
 
     private fun connect() {
-        val i = Intent(this, TunnelService::class.java).putExtra("config", config)
+        val s = session ?: return
+        val i = Intent(this, TunnelService::class.java).putExtra("config", xrayConfig(s))
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
     }
 }
