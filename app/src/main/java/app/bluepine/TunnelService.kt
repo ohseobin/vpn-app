@@ -68,15 +68,22 @@ class TunnelService : VpnService() {
             running = true
             message = "Connected (Tokyo)"
             handler.postDelayed(check, 60000)
+            val next = intent.getStringArrayListExtra("next") ?: arrayListOf()
             val awg = intent.getStringExtra("fallback")
             val token = intent.getStringExtra("token")
-            if (awg != null) thread {
-                // 자동 모드: REALITY로 실제 통신이 안 되면 AmneziaWG로 바꾼다. 한 번 실패하면 다시 확인한다.
+            if (next.isNotEmpty() || awg != null) thread {
+                // 자동 모드: 실제 통신이 안 되면 다음 방식으로 바꾼다. 한 번 실패하면 다시 확인한다.
                 val works = (1..2).any {
                     runCatching { c.measureDelay("https://www.gstatic.com/generate_204") > 0 }.getOrDefault(false)
                 }
                 if (!works) handler.post {
-                    if (core === c) {
+                    if (core !== c) return@post
+                    val again = Intent(this, TunnelService::class.java)
+                    if (next.isNotEmpty()) {
+                        again.putExtra("config", next[0]).putExtra("next", ArrayList(next.drop(1)))
+                            .putExtra("fallback", awg).putExtra("token", token)
+                        restart(again)
+                    } else {
                         startService(Intent(this, AwgService::class.java).setAction("up")
                             .putExtra("config", awg).putExtra("token", token))
                         shutdown("Trying AmneziaWG...")
@@ -87,6 +94,18 @@ class TunnelService : VpnService() {
             shutdown("Connection failed: ${e.message}")
         }
         return START_NOT_STICKY
+    }
+
+    /** 서비스는 유지한 채 다른 설정으로 다시 연결한다. */
+    private fun restart(intent: Intent) {
+        handler.removeCallbacks(check)
+        runCatching { core?.stopLoop() }
+        runCatching { tun?.close() }
+        core = null
+        tun = null
+        running = false
+        message = "Trying another protocol..."
+        onStartCommand(intent, 0, 0)
     }
 
     private fun notification(): Notification {

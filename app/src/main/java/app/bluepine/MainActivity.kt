@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private var awgMessage: String? = null
     private val useAwg get() = Api.prefs(this).getString("protocol", "reality") == "awg"
     private val auto get() = Api.prefs(this).getString("protocol", "reality") == "auto"
+    private val useHy get() = Api.prefs(this).getString("protocol", "reality") == "hy2"
     private val connected get() = TunnelService.running || awgUp
 
     private val awgState = object : BroadcastReceiver() {
@@ -237,7 +238,7 @@ class MainActivity : Activity() {
         body.put(button, 24, dp(132), dp(132))
         body.put(status, 16)
         body.put(time, 6)
-        body.put(card(tr("🇯🇵  Tokyo, Japan", "🇯🇵  일본 도쿄"), if (auto) tr("Auto", "자동") else if (useAwg) "AmneziaWG" else "VLESS + REALITY", tr("Change ›", "변경 ›")).apply {
+        body.put(card(tr("🇯🇵  Tokyo, Japan", "🇯🇵  일본 도쿄"), if (auto) tr("Auto", "자동") else if (useHy) "Hysteria2" else if (useAwg) "AmneziaWG" else "VLESS + REALITY", tr("Change ›", "변경 ›")).apply {
             setOnClickListener { tab = 1; render() }
         }, 24)
         update = {
@@ -266,7 +267,8 @@ class MainActivity : Activity() {
 
     private fun protocol(body: LinearLayout) {
         body.put(label(tr("Protocol", "프로토콜"), 18f, TEXT, true), 28)
-        listOf(Triple("auto", tr("Auto", "자동"), tr("REALITY first, then AmneziaWG", "REALITY가 안 되면 AmneziaWG")),
+        listOf(Triple("auto", tr("Auto", "자동"), tr("Switches if one is blocked", "막히면 다른 방식으로")),
+            Triple("hy2", "Hysteria2", tr("Fast on unstable networks, UDP", "불안정한 망에서 빠름")),
             Triple("reality", "VLESS + REALITY", tr("Default", "기본")),
             Triple("awg", "AmneziaWG", tr("UDP, often faster", "UDP 방식"))).forEach { (id, name, sub) ->
             val selected = id == Api.prefs(this).getString("protocol", "reality")
@@ -350,9 +352,18 @@ class MainActivity : Activity() {
                 .putExtra("config", awgConfig(s)).putExtra("token", Api.prefs(this).getString("token", null)))
             return
         }
-        val i = Intent(this, TunnelService::class.java).putExtra("config", xrayConfig(s))
-        if (auto && !s.isNull("awg")) i.putExtra("fallback", awgConfig(s))
-            .putExtra("token", Api.prefs(this).getString("token", null))
+        val hy = hysteriaConfig(s)
+        if (useHy && hy == null) {
+            TunnelService.message = tr("Hysteria2 is not available on this server yet", "서버에 Hysteria2가 아직 없어요")
+            awgMessage = null
+            return
+        }
+        val i = Intent(this, TunnelService::class.java).putExtra("config", if (useHy) hy else xrayConfig(s))
+        if (auto) {
+            i.putExtra("next", ArrayList(listOfNotNull(hy)))
+            if (!s.isNull("awg")) i.putExtra("fallback", awgConfig(s))
+            i.putExtra("token", Api.prefs(this).getString("token", null))
+        }
         awgMessage = null
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
     }
