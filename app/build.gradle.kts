@@ -7,7 +7,7 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.4"
+        versionName = "0.5"
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "API", "\"https://bluepine-note.duckdns.org:8443\"")
     }
@@ -15,4 +15,4 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
-dependencies { implementation(files("libs/libv2ray.aar")) }
+dependencies { implementation(files("libs/libv2ray.aar")); implementation("com.zaneschepke:amneziawg-android:2.3.7") }

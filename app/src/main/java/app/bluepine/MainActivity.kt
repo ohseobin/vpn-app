@@ -2,6 +2,9 @@ package app.bluepine
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -50,13 +53,25 @@ class MainActivity : Activity() {
         }
     }
     private var tab = 0
+    private var awgUp = false
+    private var awgMessage: String? = null
+    private val useAwg get() = Api.prefs(this).getString("protocol", "reality") == "awg"
+    private val connected get() = TunnelService.running || awgUp
+
+    private val awgState = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            awgUp = i?.getBooleanExtra("up", false) ?: false
+            awgMessage = i?.getStringExtra("message")
+            if (awgUp) Api.prefs(this@MainActivity).edit().putString("protocol", "awg").apply()
+        }
+    }
     private var since = 0L
     private var shown = ""
     private var update: () -> Unit = {}
 
     private val refresh = object : Runnable {
         override fun run() {
-            if (!TunnelService.running) since = 0L else if (since == 0L) since = SystemClock.elapsedRealtime()
+            if (!connected) since = 0L else if (since == 0L) since = SystemClock.elapsedRealtime()
             update()
             handler.postDelayed(this, 500)
         }
@@ -128,8 +143,14 @@ class MainActivity : Activity() {
         render()
     }
 
-    override fun onResume() { super.onResume(); handler.post(refresh) }
-    override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
+    override fun onResume() {
+        super.onResume()
+        val filter = IntentFilter(AWG_STATE)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(awgState, filter, RECEIVER_NOT_EXPORTED) else registerReceiver(awgState, filter)
+        startService(Intent(this, AwgService::class.java))
+        handler.post(refresh)
+    }
+    override fun onPause() { handler.removeCallbacks(refresh); unregisterReceiver(awgState); super.onPause() }
 
     private fun render() {
         shown = ""
@@ -202,13 +223,13 @@ class MainActivity : Activity() {
         body.put(button, 56, dp(200), dp(200))
         body.put(status, 32)
         body.put(time, 6)
-        body.put(card(tr("🇯🇵  Tokyo, Japan", "🇯🇵  일본 도쿄"), "VLESS + REALITY", tr("Change ›", "변경 ›")).apply {
+        body.put(card(tr("🇯🇵  Tokyo, Japan", "🇯🇵  일본 도쿄"), if (useAwg) "AmneziaWG" else "VLESS + REALITY", tr("Change ›", "변경 ›")).apply {
             setOnClickListener { tab = 1; render() }
         }, 40)
         update = {
-            val on = TunnelService.running
+            val on = connected
             val t = if (on) (SystemClock.elapsedRealtime() - since) / 1000 else 0L
-            time.text = if (on) String.format(Locale.US, "%02d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) else TunnelService.message
+            time.text = if (on) String.format(Locale.US, "%02d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) else (if (useAwg) awgMessage else null) ?: TunnelService.message
             val key = "$on $busy"
             if (key != shown) {
                 shown = key
@@ -225,6 +246,25 @@ class MainActivity : Activity() {
         body.put(card(tr("🇯🇵  Japan", "🇯🇵  일본"), tr("Tokyo", "도쿄"), tr("✓ Selected", "✓ 선택됨"), GREEN), 20)
         body.put(card(tr("🇸🇬  Singapore", "🇸🇬  싱가포르"), tr("Not available yet", "준비 중"), tr("Coming soon", "추가 예정")).apply { alpha = 0.5f }, 12)
         body.put(card(tr("🇺🇸  United States", "🇺🇸  미국"), tr("Not available yet", "준비 중"), tr("Coming soon", "추가 예정")).apply { alpha = 0.5f }, 12)
+        protocol(body)
+    }
+
+    private fun protocol(body: LinearLayout) {
+        body.put(label(tr("Protocol", "프로토콜"), 18f, TEXT, true), 28)
+        listOf(Triple("reality", "VLESS + REALITY", tr("Default", "기본")),
+            Triple("awg", "AmneziaWG", tr("UDP, often faster", "UDP 방식"))).forEach { (id, name, sub) ->
+            val selected = (id == "awg") == useAwg
+            body.put(card(name, sub, if (selected) tr("✓ Selected", "✓ 선택됨") else "", GREEN).apply {
+                setOnClickListener {
+                    if (connected) Toast.makeText(context, tr("Disconnect first", "먼저 연결을 해제하세요"), Toast.LENGTH_SHORT).show()
+                    else {
+                        Api.prefs(context).edit().putString("protocol", id).apply()
+                        awgMessage = null
+                        render()
+                    }
+                }
+            }, 12)
+        }
     }
 
     private fun account(body: LinearLayout) {
@@ -251,10 +291,11 @@ class MainActivity : Activity() {
 
     private fun stopVpn() {
         if (TunnelService.running) startService(Intent(this, TunnelService::class.java).setAction("stop"))
+        if (awgUp) startService(Intent(this, AwgService::class.java).setAction("down"))
     }
 
     private fun toggle() {
-        if (TunnelService.running) return stopVpn()
+        if (connected) return stopVpn()
         if (busy) return
         busy = true
         val token = Api.prefs(this).getString("token", null)
@@ -283,6 +324,16 @@ class MainActivity : Activity() {
 
     private fun connect() {
         val s = session ?: return
+        if (useAwg) {
+            if (s.isNull("awg")) {
+                TunnelService.message = tr("Log out and log in again to use AmneziaWG", "AmneziaWG는 로그아웃 후 다시 로그인하세요")
+                awgMessage = null
+                return
+            }
+            startService(Intent(this, AwgService::class.java).setAction("up")
+                .putExtra("config", awgConfig(s, packageName)).putExtra("token", Api.prefs(this).getString("token", null)))
+            return
+        }
         val i = Intent(this, TunnelService::class.java).putExtra("config", xrayConfig(s))
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
     }

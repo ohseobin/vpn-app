@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED"/>
@@ -15,5 +15,8 @@
             android:foregroundServiceType="systemExempted">
             <intent-filter><action android:name="android.net.VpnService"/></intent-filter>
         </service>
+        <!-- AmneziaWG는 별도 프로세스: Xray와 Go 런타임이 한 프로세스에 섞이지 않게 -->
+        <service android:name=".AwgService" android:exported="false" android:process=":awg"/>
+        <service android:name="org.amnezia.awg.backend.AbstractBackend$VpnService" android:process=":awg" tools:node="merge"/>
     </application>
 </manifest>
