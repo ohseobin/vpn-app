@@ -1,5 +1,9 @@
 package app.bluepine
 
+import libv2ray.Libv2ray
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.BroadcastReceiver
@@ -55,7 +59,7 @@ class MainActivity : Activity() {
     private var tab = 0
     private var awgUp = false
     private var awgMessage: String? = null
-    private val protocolId get() = Api.prefs(this).getString("protocol", "reality") ?: "reality"
+    private val protocolId get() = Api.prefs(this).getString("protocol", "auto") ?: "auto"
     private val location get() = Api.prefs(this).getString("location", "tokyo") ?: "tokyo"
 
     /** (id, 국기, 영어 이름, 한국어 이름) */
@@ -75,10 +79,11 @@ class MainActivity : Activity() {
 
     private val place get() = places().let { l -> l.firstOrNull { it[0] == location } ?: l[0] }
 
-    private val useAwg get() = protocolId == "awg"
+    private val useAwg get() = protocolId == "awg" || protocolId == "wg"
     private val auto get() = protocolId == "auto"
     private val protocolName get() = when (protocolId) {
-        "auto" -> tr("Auto", "자동")
+        "auto" -> tr("Best (auto)", "최강 (자동)")
+        "wg" -> "WireGuard"
         "pine" -> "Pinecone"
         "hy2" -> "Hysteria2"
         "hyo" -> "Hysteria2 + Salamander"
@@ -94,7 +99,7 @@ class MainActivity : Activity() {
         override fun onReceive(c: Context?, i: Intent?) {
             awgUp = i?.getBooleanExtra("up", false) ?: false
             awgMessage = i?.getStringExtra("message")
-            if (awgUp && !auto) Api.prefs(this@MainActivity).edit().putString("protocol", "awg").apply()
+            if (awgUp && !auto && !useAwg) Api.prefs(this@MainActivity).edit().putString("protocol", "awg").apply()
         }
     }
     private var since = 0L
@@ -308,7 +313,7 @@ class MainActivity : Activity() {
 
     private fun protocol(body: LinearLayout) {
         body.put(label(tr("Protocol", "프로토콜"), 18f, TEXT, true), 28)
-        listOf(Triple("auto", tr("Auto", "자동"), tr("Switches if one is blocked", "막히면 다른 방식으로")),
+        listOf(Triple("auto", tr("Best (auto)", "최강 (자동)"), tr("Tests all, uses the fastest", "모두 시험해 가장 빠른 것")),
             Triple("pine", "Pinecone", tr("Our own mode for strict networks", "자체 방식, 강한 차단용")),
             Triple("xhttp", "XHTTP + REALITY", tr("Looks like normal web traffic", "일반 웹처럼 보임")),
             Triple("frag", "REALITY + Fragment", tr("Splits the TLS hello", "TLS 인사를 잘게 나눔")),
@@ -316,8 +321,9 @@ class MainActivity : Activity() {
             Triple("hy2", "Hysteria2", tr("Fast on unstable networks, UDP", "불안정한 망에서 빠름")),
             Triple("hyo", "Hysteria2 + Salamander", tr("Disguised UDP", "UDP를 위장")),
             Triple("reality", "VLESS + REALITY", tr("Default", "기본")),
-            Triple("awg", "AmneziaWG", tr("UDP, often faster", "UDP 방식"))).forEach { (id, name, sub) ->
-            val selected = id == Api.prefs(this).getString("protocol", "reality")
+            Triple("awg", "AmneziaWG", tr("UDP, often faster", "UDP 방식")),
+            Triple("wg", "WireGuard", tr("Fast; easy to block", "빠름, 차단되기 쉬움"))).forEach { (id, name, sub) ->
+            val selected = id == protocolId
             body.put(card(name, sub, if (selected) tr("✓ Selected", "✓ 선택됨") else "", GREEN).apply {
                 setOnClickListener {
                     if (connected) Toast.makeText(context, tr("Disconnect first", "먼저 연결을 해제하세요"), Toast.LENGTH_SHORT).show()
@@ -389,13 +395,14 @@ class MainActivity : Activity() {
     private fun connect() {
         val s = located(session ?: return, location)
         if (useAwg) {
-            if (s.isNull("awg")) {
-                TunnelService.message = tr("Log out and log in again to use AmneziaWG", "AmneziaWG는 로그아웃 후 다시 로그인하세요")
+            val plain = protocolId == "wg"
+            if (s.isNull(if (plain) "wg" else "awg")) {
+                TunnelService.message = tr("Log out and log in again to use this", "로그아웃 후 다시 로그인해 주세요")
                 awgMessage = null
                 return
             }
             startService(Intent(this, AwgService::class.java).setAction("up")
-                .putExtra("config", awgConfig(s)).putExtra("token", Api.prefs(this).getString("token", null)))
+                .putExtra("config", awgConfig(s, plain)).putExtra("token", Api.prefs(this).getString("token", null)))
             return
         }
         val hy = hysteriaConfig(s)
@@ -414,13 +421,37 @@ class MainActivity : Activity() {
             awgMessage = null
             return
         }
-        val i = Intent(this, TunnelService::class.java).putExtra("config", chosen)
-        if (auto) {
-            i.putExtra("next", ArrayList(listOfNotNull(xrayConfig(s, true), pine, xhttpConfig(s), hy, hysteriaConfig(s, true), ssConfig(s))))
-            if (!s.isNull("awg")) i.putExtra("fallback", awgConfig(s))
-            i.putExtra("token", Api.prefs(this).getString("token", null))
-        }
         awgMessage = null
+        if (!auto) return start(Intent(this, TunnelService::class.java).putExtra("config", chosen))
+        val all = listOfNotNull(xrayConfig(s), xrayConfig(s, true), pine, xhttpConfig(s), hy, hysteriaConfig(s, true), ssConfig(s))
+        val awg = if (s.isNull("awg")) null else awgConfig(s)
+        val token = Api.prefs(this).getString("token", null)
+        busy = true
+        shown = ""
+        TunnelService.message = tr("Finding the fastest route...", "가장 빠른 길 찾는 중...")
+        thread {
+            val ordered = fastest(all)
+            runOnUiThread {
+                busy = false
+                start(Intent(this, TunnelService::class.java).putExtra("config", ordered[0])
+                    .putExtra("next", ArrayList(ordered.drop(1))).putExtra("fallback", awg).putExtra("token", token))
+            }
+        }
+    }
+
+    /** 모든 방식을 동시에 시험한다. 응답이 빠른 순, 실패한 것은 원래 순서대로 뒤에 둔다. */
+    private fun fastest(configs: List<String>): List<String> {
+        Libv2ray.initCoreEnv(filesDir.absolutePath, "")
+        val pool = Executors.newFixedThreadPool(configs.size)
+        val jobs = configs.map { config ->
+            Callable { runCatching { Libv2ray.measureOutboundDelay(config, "https://www.gstatic.com/generate_204") }.getOrDefault(-1L) }
+        }
+        val delays = pool.invokeAll(jobs, 8, TimeUnit.SECONDS).map { f -> runCatching { f.get() }.getOrDefault(-1L) }
+        pool.shutdownNow()
+        return configs.indices.sortedBy { if (delays[it] > 0) delays[it] else Long.MAX_VALUE }.map { configs[it] }
+    }
+
+    private fun start(i: Intent) {
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
     }
 }

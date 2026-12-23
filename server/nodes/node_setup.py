@@ -59,6 +59,9 @@ if not any(i.get("tag") == "hy2" for i in cfg["inbounds"]):
     info.update(hysteria={"port": 8443, "sni": "node.bluepine", "pin": pin},
                 hyobfs={"port": 8444, "sni": "node.bluepine", "pin": pin, "password": obfs})
     with open(INFO, "w") as f: json.dump(info, f)
+if os.path.exists("/etc/wireguard/wg0.pub"):
+    info["wg"] = {"serverKey": open("/etc/wireguard/wg0.pub").read().strip(), "endpoint": ADDRESS + ":51820"}
+    with open(INFO, "w") as f: json.dump(info, f)
 info.update(id=NODE_ID, name=NAME, tokenHash=hashlib.sha256(TOKEN.encode()).hexdigest())
 with open("/tmp/node.json", "w") as f: json.dump(info, f)
 os.chmod("/tmp/node.json", 0o644)

@@ -97,5 +97,11 @@ fun located(login: JSONObject, location: String): JSONObject {
         "privateKey" to a.getString("privateKey"), "address" to a.getString("address"),
         "serverKey" to na.getString("serverKey"), "endpoint" to na.getString("endpoint"), "params" to na.getJSONObject("params")
     )) else out.remove("awg")
+    val w = login.optJSONObject("wg")
+    val nw = n.optJSONObject("wg")
+    if (w != null && nw != null) out.put("wg", obj(
+        "privateKey" to w.getString("privateKey"), "address" to w.getString("address"),
+        "serverKey" to nw.getString("serverKey"), "endpoint" to nw.getString("endpoint")
+    )) else out.remove("wg")
     return out
 }

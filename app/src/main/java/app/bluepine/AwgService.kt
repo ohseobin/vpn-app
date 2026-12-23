@@ -16,10 +16,11 @@ import java.util.concurrent.Executors
 
 const val AWG_STATE = "app.bluepine.AWG_STATE"
 
-fun awgConfig(login: JSONObject): String {
-    val a = login.getJSONObject("awg")
-    val p = a.getJSONObject("params")
-    val extra = p.keys().asSequence().joinToString("\n") { "$it = ${p.get(it)}" }
+/** plain이면 난독화 값 없이 일반 WireGuard로 접속한다. */
+fun awgConfig(login: JSONObject, plain: Boolean = false): String {
+    val a = login.getJSONObject(if (plain) "wg" else "awg")
+    val p = a.optJSONObject("params")
+    val extra = p?.keys()?.asSequence()?.joinToString("\n") { "$it = ${p.get(it)}" } ?: ""
     return """[Interface]
 PrivateKey = ${a.getString("privateKey")}
 Address = ${a.getString("address")}
@@ -82,7 +83,7 @@ class AwgService : Service() {
             backend.setState(tunnel, Tunnel.State.DOWN, null)
             Thread.sleep(500)
         }
-        if (!cancelled) down("AmneziaWG could not connect on this network")
+        if (!cancelled) down("WireGuard could not connect on this network")
     }
 
     private val tunnel = object : Tunnel {

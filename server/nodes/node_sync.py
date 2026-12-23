@@ -26,21 +26,22 @@ def apply_xray(users):
         with open(CONF, "w") as f: json.dump(cfg, f, indent=2)
         subprocess.run(["systemctl", "restart", "xray"], check=True)
 
-def apply_awg(users):
-    want = {u["awgKey"]: u["awgIp"] + "/32" for u in users if "awgKey" in u}
-    out = subprocess.run(["awg", "show", "awg0", "allowed-ips"], check=True, capture_output=True, text=True).stdout
+def apply_peers(users, cmd, iface, ip_key):
+    want = {u["awgKey"]: u[ip_key] + "/32" for u in users if "awgKey" in u and ip_key in u}
+    out = subprocess.run([cmd, "show", iface, "allowed-ips"], check=True, capture_output=True, text=True).stdout
     have = dict(l.split("\t", 1) for l in out.splitlines() if "\t" in l)
     for key in have:
-        if key not in want: subprocess.run(["awg", "set", "awg0", "peer", key, "remove"], check=True)
+        if key not in want: subprocess.run([cmd, "set", iface, "peer", key, "remove"], check=True)
     for key, ip in want.items():
-        if have.get(key) != ip: subprocess.run(["awg", "set", "awg0", "peer", key, "allowed-ips", ip], check=True)
+        if have.get(key) != ip: subprocess.run([cmd, "set", iface, "peer", key, "allowed-ips", ip], check=True)
 
 while True:
     try:
         req = urllib.request.Request(API + "/api/node", headers={"Authorization": "Bearer " + TOKEN})
         users = json.load(urllib.request.urlopen(req, timeout=15))["users"]
         apply_xray(users)
-        apply_awg(users)
+        apply_peers(users, "awg", "awg0", "awgIp")
+        if os.path.exists("/etc/wireguard/wg0.pub"): apply_peers(users, "wg", "wg0", "wgIp")
     except Exception as e:
         print("sync failed:", e, flush=True)
     time.sleep(20)

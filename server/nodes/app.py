@@ -1,0 +1,350 @@
+import os, json, time, uuid, hmac, base64, hashlib, secrets, sqlite3, subprocess, html, threading
+import pyotp
+from argon2 import PasswordHasher
+from fastapi import FastAPI, Request, Form, HTTPException
+from fastapi.responses import HTMLResponse, RedirectResponse
+from pydantic import BaseModel, Field
+
+DB = os.environ.get("VPN_DB", "/var/lib/vpn/vpn.db")
+XRAY = os.environ.get("XRAY_CONFIG", "/usr/local/etc/xray/config.json")
+RELOAD = os.environ.get("XRAY_RELOAD", "systemctl restart xray")
+ph = PasswordHasher(memory_cost=19456, time_cost=2, parallelism=1)
+DUMMY = ph.hash(secrets.token_hex(16))
+lock = threading.Lock()
+fails = {}
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+def q(sql, args=()):
+    c = sqlite3.connect(DB, timeout=10); c.row_factory = sqlite3.Row
+    try:
+        with c:
+            return c.execute(sql, args).fetchall()
+    finally:
+        c.close()
+
+def init():
+    q("CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, pw TEXT, uuid TEXT, expires INT, active INT DEFAULT 1, device TEXT, token TEXT, last INT)")
+    q("CREATE TABLE IF NOT EXISTS admin(id INT PRIMARY KEY, pw TEXT, totp TEXT, last_step INT DEFAULT 0)")
+    q("CREATE TABLE IF NOT EXISTS sessions(sid TEXT PRIMARY KEY, csrf TEXT, expires INT)")
+    q("CREATE TABLE IF NOT EXISTS audit(at INT, action TEXT, name TEXT)")
+
+def sha(s): return hashlib.sha256(s.encode()).hexdigest()
+
+def throttle(key):
+    now = time.time()
+    fails[key] = [t for t in fails.get(key, []) if now - t < 600]
+    if len(fails[key]) >= 5:
+        raise HTTPException(429, "Too many attempts. Try again in 10 minutes.")
+
+AWG = os.environ.get("AWG_CMD", "awg")
+
+def awg_keys(user_uuid):
+    """계정 uuid에서 키를 만든다. 기기 초기화·비번 변경으로 uuid가 바뀌면 키도 바뀐다."""
+    from cryptography.hazmat.primitives import serialization as S
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    raw = bytearray(hmac.new(os.environ["AWG_SECRET"].encode(), user_uuid.encode(), hashlib.sha256).digest())
+    raw[0] &= 248; raw[31] = (raw[31] & 127) | 64
+    pub = X25519PrivateKey.from_private_bytes(bytes(raw)).public_key().public_bytes(S.Encoding.Raw, S.PublicFormat.Raw)
+    return base64.b64encode(bytes(raw)).decode(), base64.b64encode(pub).decode()
+
+def awg_ip(rowid):
+    return f"10.66.{rowid // 250 + 1}.{rowid % 250 + 2}"
+
+def sync_peers(cmd, iface, ip_of):
+    rows = q("SELECT rowid AS id, uuid FROM users WHERE active=1 AND expires>? AND device IS NOT NULL", (int(time.time()),))
+    want = {awg_keys(r["uuid"])[1]: ip_of(r["id"]) + "/32" for r in rows}
+    out = subprocess.run([cmd, "show", iface, "allowed-ips"], check=True, capture_output=True, text=True).stdout
+    have = dict(l.split("\t", 1) for l in out.splitlines() if "\t" in l)
+    for key in have:
+        if key not in want: subprocess.run([cmd, "set", iface, "peer", key, "remove"], check=True)
+    for key, ip in want.items():
+        if have.get(key) != ip: subprocess.run([cmd, "set", iface, "peer", key, "allowed-ips", ip], check=True)
+
+def sync_awg():
+    if os.environ.get("AWG_SECRET"): sync_peers(AWG, "awg0", awg_ip)
+
+# ---------- 일반 WireGuard (키는 AmneziaWG와 같은 방식, 대역만 다르다) ----------
+WG = os.environ.get("WG_CMD", "wg")
+
+def wg_public():
+    if not os.environ.get("AWG_SECRET"): return None
+    try:
+        with open(os.environ.get("WG_PUB", "/etc/wireguard/wg0.pub")) as f: return f.read().strip()
+    except FileNotFoundError:
+        return None
+
+def wg_ip(rowid):
+    return awg_ip(rowid).replace("10.66.", "10.67.", 1)
+
+def sync_wg():
+    if wg_public(): sync_peers(WG, "wg0", wg_ip)
+
+def wg_info(name):
+    if not wg_public(): return None
+    r = q("SELECT rowid AS id, uuid FROM users WHERE name=?", (name,))[0]
+    return {"privateKey": awg_keys(r["uuid"])[0], "address": wg_ip(r["id"]) + "/32",
+            "serverKey": wg_public(), "endpoint": os.environ["VPN_ADDRESS"] + ":51820"}
+
+def awg_info(name):
+    if not os.environ.get("AWG_SECRET"): return None
+    r = q("SELECT rowid AS id, uuid FROM users WHERE name=?", (name,))[0]
+    return {"privateKey": awg_keys(r["uuid"])[0], "address": awg_ip(r["id"]) + "/32",
+            "serverKey": os.environ["AWG_PUBLIC_KEY"], "endpoint": os.environ["VPN_ADDRESS"] + ":" + os.environ.get("AWG_PORT", "443"),
+            "params": json.loads(os.environ["AWG_PARAMS"])}
+
+def ss_key(psk, user_uuid):
+    """Shadowsocks 2022 사용자 키. 서버 키와 계정 uuid에서 만든다."""
+    return base64.b64encode(hmac.new(base64.b64decode(psk), user_uuid.encode(), hashlib.sha256).digest()[:16]).decode()
+
+def inbound(inbounds, tag):
+    return next((i for i in inbounds if i.get("tag") == tag), None)
+
+def ss_user(name):
+    ib = inbound(json.load(open(XRAY))["inbounds"], "ss")
+    if not ib: return None
+    return ss_key(ib["settings"]["password"], q("SELECT uuid FROM users WHERE name=?", (name,))[0]["uuid"])
+
+def sync_xray():
+    """허용된 계정만 Xray에 반영한다. 직접 만든 기존 접속 정보는 그대로 둔다."""
+    with lock:
+        try: sync_awg()
+        except Exception as e: print("awg sync failed:", e)
+        try: sync_wg()
+        except Exception as e: print("wg sync failed:", e)
+        cfg = json.load(open(XRAY))
+        rows = q("SELECT name, uuid FROM users WHERE active=1 AND expires>? AND device IS NOT NULL", (int(time.time()),))
+        changed = False
+        for ib in cfg["inbounds"]:
+            proto = ib.get("protocol", "vless")
+            if proto not in ("vless", "hysteria", "shadowsocks"): continue
+            st = ib["settings"]
+            new = [c for c in st["clients"] if not c.get("email", "").startswith("u:")]
+            for r in rows:
+                if proto == "hysteria":
+                    auth = {"auth": r["uuid"]}
+                elif proto == "shadowsocks":
+                    auth = {"password": ss_key(st["password"], r["uuid"])}
+                elif ib.get("streamSettings", {}).get("network") == "xhttp":
+                    auth = {"id": r["uuid"]}
+                else:
+                    auth = {"id": r["uuid"], "flow": "xtls-rprx-vision"}
+                new.append({**auth, "email": "u:" + r["name"]})
+            changed = changed or new != st["clients"]
+            st["clients"] = new
+        if not changed:
+            return
+        tmp = XRAY + ".new.json"
+        with open(tmp, "w") as f: json.dump(cfg, f, indent=2)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, XRAY)
+        subprocess.run(RELOAD.split(), check=True)
+
+def server_info():
+    inbounds = json.load(open(XRAY))["inbounds"]
+    ib = inbounds[0]
+    r = ib["streamSettings"]["realitySettings"]
+    hy = next((i for i in inbounds if i.get("protocol") == "hysteria" and i.get("tag") != "hy2obfs"), None)
+    extra = {"hysteria": {"port": hy["port"], "sni": os.environ["VPN_DOMAIN"]}} if hy and os.environ.get("VPN_DOMAIN") else {}
+    ob = inbound(inbounds, "hy2obfs")
+    if ob and os.environ.get("VPN_DOMAIN"):
+        extra["hyobfs"] = {"port": ob["port"], "sni": os.environ["VPN_DOMAIN"], "password": ob["streamSettings"]["finalmask"]["udp"][0]["settings"]["password"]}
+    xh, ss = inbound(inbounds, "xhttp"), inbound(inbounds, "ss")
+    if xh: extra["xhttp"] = {"port": xh["port"], "path": xh["streamSettings"]["xhttpSettings"]["path"]}
+    if ss: extra["ss"] = {"port": ss["port"], "method": ss["settings"]["method"], "password": ss["settings"]["password"]}
+    return {**extra, "address": os.environ["VPN_ADDRESS"], "port": ib["port"], "flow": "xtls-rprx-vision",
+            "security": "reality", "sni": r["serverNames"][0], "publicKey": os.environ["VPN_PUBLIC_KEY"],
+            "shortId": r["shortIds"][0], "fingerprint": "chrome", "name": "Tokyo, Japan"}
+
+NODES = os.environ.get("VPN_NODES", "/etc/vpn-nodes.json")
+
+def nodes():
+    try:
+        with open(NODES) as f: return json.load(f)
+    except FileNotFoundError:
+        return []
+
+def node_list(user_uuid):
+    """앱에 주는 추가 서버 목록. 서버마다 Shadowsocks 키가 다르다."""
+    out = []
+    for n in nodes():
+        item = {k: v for k, v in n.items() if k != "tokenHash"}
+        if "ss" in item: item["ssUser"] = ss_key(item["ss"]["password"], user_uuid)
+        out.append(item)
+    return out
+
+# ---------- 추가 서버 ----------
+@app.get("/api/node")
+def node_users(req: Request):
+    t = sha(req.headers.get("authorization", "").removeprefix("Bearer "))
+    if not any(hmac.compare_digest(t, n.get("tokenHash", "")) for n in nodes()):
+        raise HTTPException(401)
+    rows = q("SELECT rowid AS id, name, uuid FROM users WHERE active=1 AND expires>? AND device IS NOT NULL", (int(time.time()),))
+    awg = bool(os.environ.get("AWG_SECRET"))
+    return {"users": [{"name": r["name"], "uuid": r["uuid"], **({"awgKey": awg_keys(r["uuid"])[1], "awgIp": awg_ip(r["id"]), "wgIp": wg_ip(r["id"])} if awg else {})} for r in rows]}
+
+# ---------- 앱 API ----------
+class Login(BaseModel):
+    username: str = Field(max_length=32)
+    password: str = Field(max_length=128)
+    device_id: str = Field(min_length=8, max_length=128)
+
+def usable(u):
+    if not u["active"]: raise HTTPException(403, "Account suspended.")
+    if u["expires"] <= time.time(): raise HTTPException(403, "Subscription expired.")
+
+@app.post("/api/login")
+def login(b: Login, req: Request):
+    key = (req.client.host, b.username)
+    throttle(key)
+    rows = q("SELECT * FROM users WHERE name=?", (b.username,))
+    try:
+        ph.verify(rows[0]["pw"] if rows else DUMMY, b.password)
+        if not rows: raise ValueError
+    except Exception:
+        fails[key].append(time.time())
+        raise HTTPException(401, "Wrong ID or password.")
+    u = rows[0]; usable(u)
+    dev = sha(b.device_id)
+    q("UPDATE users SET device=? WHERE name=? AND device IS NULL", (dev, u["name"]))
+    if q("SELECT device FROM users WHERE name=?", (u["name"],))[0]["device"] != dev:
+        raise HTTPException(403, "This account is registered to another device.")
+    token = secrets.token_urlsafe(32)
+    q("UPDATE users SET token=?, last=? WHERE name=?", (sha(token), int(time.time()), u["name"]))
+    sync_xray()
+    return {"token": token, "expires": u["expires"], "uuid": u["uuid"], "server": server_info(), "awg": awg_info(u["name"]), "wg": wg_info(u["name"]), "ssUser": ss_user(u["name"]), "nodes": node_list(u["uuid"])}
+
+@app.get("/api/status")
+def status(req: Request):
+    t = req.headers.get("authorization", "").removeprefix("Bearer ")
+    rows = q("SELECT * FROM users WHERE token=?", (sha(t),))
+    if not rows: raise HTTPException(401, "다시 로그인하세요.")
+    usable(rows[0])
+    return {"expires": rows[0]["expires"], "server": server_info(), "ssUser": ss_user(rows[0]["name"]), "nodes": node_list(rows[0]["uuid"])}
+
+# ---------- 관리자 ----------
+def session(req):
+    rows = q("SELECT * FROM sessions WHERE sid=? AND expires>?", (sha(req.cookies.get("sid", "")), int(time.time())))
+    return rows[0] if rows else None
+
+def page(body):
+    r = HTMLResponse(f"""<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>VPN 관리자</title><style>body{{font:16px sans-serif;max-width:640px;margin:auto;padding:16px}}
+input,button,select{{font:inherit;padding:8px;margin:4px 0}}.u{{border:1px solid #ccc;border-radius:8px;padding:12px;margin:10px 0}}
+form{{display:inline}}</style>{body}""")
+    r.headers["Cache-Control"] = "no-store"
+    r.headers["X-Frame-Options"] = "DENY"
+    return r
+
+@app.get("/admin")
+def admin(req: Request, msg: str = ""):
+    s = session(req)
+    if not s:
+        return page("""<h2>관리자 로그인</h2><form method=post action=/admin/login>
+<input name=password type=password placeholder=비밀번호 required><br>
+<input name=code inputmode=numeric placeholder="OTP 6자리" required><br><button>로그인</button></form>""")
+    return dashboard(s)
+
+def dashboard(s, notice=""):
+    tok = f"<input type=hidden name=csrf value={s['csrf']}>"
+    out = f"<h2>계정 관리</h2>{notice}<form method=post action=/admin/create>{tok}<input name=name placeholder='새 ID(영문,숫자)' pattern='[A-Za-z0-9_-]{{3,32}}' required> <select name=days><option value=7>7일<option value=30>30일</select> <input name=password placeholder='비밀번호(비우면 자동)' minlength=8 maxlength=128> <button>계정 만들기</button></form>"
+    for u in q("SELECT * FROM users ORDER BY name"):
+        n = html.escape(u["name"])
+        state = "정지" if not u["active"] else "만료" if u["expires"] <= time.time() else "사용 중"
+        btn = "".join(f"<form method=post action=/admin/do>{tok}<input type=hidden name=name value='{n}'><button name=action value={a}>{t}</button></form> "
+            for a, t in [("add7", "+7일"), ("add30", "+30일"), ("toggle", "정지/해제"), ("reset_device", "기기 초기화")])
+        dele = f"<form method=post action=/admin/do onsubmit=\"return confirm('삭제할까요?')\">{tok}<input type=hidden name=name value='{n}'><button name=action value=delete>삭제</button></form>"
+        pwf = f"<form method=post action=/admin/do>{tok}<input type=hidden name=name value='{n}'><input name=password placeholder='새 비밀번호(비우면 자동)' minlength=8 maxlength=128> <button name=action value=reset_pw>비번 변경</button></form>"
+        out += f"<div class=u><b>{n}</b> · {state}<br>만료 {time.strftime('%Y-%m-%d %H:%M', time.gmtime(u['expires'] + 32400))} · 기기 {'등록됨' if u['device'] else '없음'}<br>{btn}{dele}<br>{pwf}</div>"
+    out += f"<h3>관리자 비밀번호 변경</h3><form method=post action=/admin/password>{tok}<input type=password name=old placeholder='현재 비밀번호' required> <input type=password name=new placeholder='새 비밀번호(12자 이상)' minlength=12 maxlength=128 required> <button>변경</button></form><br>"
+    return page(out + f"<form method=post action=/admin/logout>{tok}<button>로그아웃</button></form>")
+
+@app.post("/admin/login")
+def admin_login(req: Request, password: str = Form(...), code: str = Form(...)):
+    throttle("admin")
+    a = q("SELECT * FROM admin WHERE id=1")[0]
+    step = int(time.time()) // 30
+    totp = pyotp.TOTP(a["totp"])
+    used = next((s for s in (step - 1, step, step + 1) if hmac.compare_digest(totp.at(s * 30).encode(), code.encode())), None)
+    try:
+        ph.verify(a["pw"], password)
+        if used is None or used <= a["last_step"]: raise ValueError
+    except Exception:
+        fails["admin"].append(time.time())
+        raise HTTPException(401, "로그인 실패")
+    sid = secrets.token_urlsafe(32)
+    q("UPDATE admin SET last_step=?", (used,))
+    q("INSERT INTO sessions VALUES(?,?,?)", (sha(sid), secrets.token_urlsafe(24), int(time.time()) + 1800))
+    r = RedirectResponse("/admin", 303)
+    r.set_cookie("sid", sid, httponly=True, secure=True, samesite="strict", max_age=1800)
+    return r
+
+def checked(req, csrf):
+    s = session(req)
+    if not s or not hmac.compare_digest(s["csrf"].encode(), csrf.encode()):
+        raise HTTPException(403, "다시 로그인하세요.")
+    return s
+
+def show_pw(s, name, pw):
+    return dashboard(s, f"<p class=u>ID <b>{html.escape(name)}</b> / 비밀번호 <b>{html.escape(pw)}</b><br>지금만 보입니다.</p>")
+
+@app.post("/admin/create")
+def create(req: Request, csrf: str = Form(...), name: str = Form(..., pattern="^[A-Za-z0-9_-]{3,32}$"), days: int = Form(..., ge=1, le=365), password: str = Form("", max_length=128)):
+    s = checked(req, csrf)
+    if q("SELECT 1 FROM users WHERE name=?", (name,)): return dashboard(s, "<p>이미 있는 ID입니다.</p>")
+    if password and len(password) < 8: return dashboard(s, "<p>비밀번호는 8자 이상이어야 합니다.</p>")
+    pw = password or secrets.token_urlsafe(9)
+    q("INSERT INTO users(name,pw,uuid,expires) VALUES(?,?,?,?)", (name, ph.hash(pw), str(uuid.uuid4()), int(time.time()) + days * 86400))
+    q("INSERT INTO audit VALUES(?,?,?)", (int(time.time()), "create", name))
+    return show_pw(s, name, pw)
+
+@app.post("/admin/do")
+def do(req: Request, csrf: str = Form(...), name: str = Form(...), action: str = Form(...), password: str = Form("", max_length=128)):
+    s = checked(req, csrf)
+    pw = None
+    if action in ("add7", "add30"):
+        q("UPDATE users SET expires=max(expires,?)+? WHERE name=?", (int(time.time()), int(action[3:]) * 86400, name))
+    elif action == "toggle":
+        q("UPDATE users SET active=1-active WHERE name=?", (name,))
+    elif action == "reset_device":
+        q("UPDATE users SET device=NULL, token=NULL, uuid=? WHERE name=?", (str(uuid.uuid4()), name))
+    elif action == "reset_pw":
+        if password and len(password) < 8: return dashboard(s, "<p>비밀번호는 8자 이상이어야 합니다.</p>")
+        pw = password or secrets.token_urlsafe(9)
+        q("UPDATE users SET pw=?, token=NULL, uuid=? WHERE name=?", (ph.hash(pw), str(uuid.uuid4()), name))
+    elif action == "delete":
+        q("DELETE FROM users WHERE name=?", (name,))
+    else:
+        raise HTTPException(400)
+    q("INSERT INTO audit VALUES(?,?,?)", (int(time.time()), action, name))
+    sync_xray()
+    return show_pw(s, name, pw) if pw else RedirectResponse("/admin", 303)
+
+@app.post("/admin/password")
+def admin_password(req: Request, csrf: str = Form(...), old: str = Form(..., max_length=128), new: str = Form(..., min_length=12, max_length=128)):
+    s = checked(req, csrf)
+    throttle("admin")
+    try:
+        ph.verify(q("SELECT pw FROM admin WHERE id=1")[0]["pw"], old)
+    except Exception:
+        fails["admin"].append(time.time())
+        return dashboard(s, "<p>현재 비밀번호가 틀렸습니다.</p>")
+    q("UPDATE admin SET pw=? WHERE id=1", (ph.hash(new),))
+    q("DELETE FROM sessions WHERE sid<>?", (s["sid"],))
+    return dashboard(s, "<p>관리자 비밀번호를 바꿨습니다.</p>")
+
+@app.post("/admin/logout")
+def logout(req: Request, csrf: str = Form(...)):
+    s = checked(req, csrf)
+    q("DELETE FROM sessions WHERE sid=?", (s["sid"],))
+    return RedirectResponse("/admin", 303)
+
+def expire_loop():
+    while True:
+        try: sync_xray()
+        except Exception as e: print("sync failed:", e)
+        time.sleep(60)
+
+@app.on_event("startup")
+def start():
+    init()
+    threading.Thread(target=expire_loop, daemon=True).start()
