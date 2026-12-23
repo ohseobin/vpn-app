@@ -231,14 +231,17 @@ class MainActivity : Activity() {
         val time = label("", 15f, SUB, center = true)
         val button = label("", 22f, TEXT, true, true).apply { setOnClickListener { toggle() } }
         body.put(label("Bluepine", 22f, TEXT, true, true))
-        body.put(button, 56, dp(200), dp(200))
-        body.put(status, 32)
+        val map = MapView(this)
+        body.put(map, 16, -1, dp(220))
+        body.put(button, 24, dp(132), dp(132))
+        body.put(status, 16)
         body.put(time, 6)
         body.put(card(tr("🇯🇵  Tokyo, Japan", "🇯🇵  일본 도쿄"), if (useAwg) "AmneziaWG" else "VLESS + REALITY", tr("Change ›", "변경 ›")).apply {
             setOnClickListener { tab = 1; render() }
-        }, 40)
+        }, 24)
         update = {
             val on = connected
+            map.connected = on
             val t = if (on) (SystemClock.elapsedRealtime() - since) / 1000 else 0L
             time.text = if (on) String.format(Locale.US, "%02d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) else (if (useAwg) awgMessage else null) ?: TunnelService.message
             val key = "$on $busy"
