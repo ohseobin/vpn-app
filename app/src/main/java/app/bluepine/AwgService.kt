@@ -10,11 +10,13 @@ import org.amnezia.awg.backend.NoopTunnelActionHandler
 import org.amnezia.awg.backend.Tunnel
 import org.amnezia.awg.config.Config
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.Executors
 
 const val AWG_STATE = "app.bluepine.AWG_STATE"
 
-fun awgConfig(login: JSONObject, self: String): String {
+fun awgConfig(login: JSONObject): String {
     val a = login.getJSONObject("awg")
     val p = a.getJSONObject("params")
     val extra = p.keys().asSequence().joinToString("\n") { "$it = ${p.get(it)}" }
@@ -23,7 +25,6 @@ PrivateKey = ${a.getString("privateKey")}
 Address = ${a.getString("address")}
 DNS = 1.1.1.1
 MTU = 1280
-ExcludedApplications = $self
 $extra
 
 [Peer]
@@ -40,6 +41,49 @@ class AwgService : Service() {
     private val backend by lazy { GoBackend(applicationContext, NoopTunnelActionHandler()) }
     private var up = false
     private var token: String? = null
+    @Volatile private var cancelled = false
+
+    // (MTU, Jc). null은 서버가 준 값을 그대로 쓴다. MTU와 Jc는 서버와 달라도 된다.
+    private val variants = listOf(1280 to null, 1200 to 8, 1120 to 3)
+
+    private fun tuned(base: String, mtu: Int, jc: Int?): String {
+        val text = base.replace(Regex("(?m)^MTU = .*$"), "MTU = $mtu")
+        return if (jc == null) text else text.replace(Regex("(?m)^Jc = .*$"), "Jc = $jc")
+    }
+
+    /** 작은 응답이 아니라 큰 데이터를 받아 봐야 MTU 문제가 드러난다. */
+    private fun passesTraffic(): Boolean = runCatching {
+        val c = URL("https://speed.cloudflare.com/__down?bytes=60000").openConnection() as HttpURLConnection
+        c.connectTimeout = 7000
+        c.readTimeout = 7000
+        try {
+            c.inputStream.use { it.readBytes().size >= 60000 }
+        } finally {
+            c.disconnect()
+        }
+    }.getOrDefault(false)
+
+    private fun connect(base: String) {
+        val prefs = getSharedPreferences("awg", MODE_PRIVATE)
+        val last = prefs.getInt("variant", 0).coerceIn(variants.indices)
+        for (i in listOf(last) + variants.indices.filter { it != last }) {
+            if (cancelled) return
+            val (mtu, jc) = variants[i]
+            backend.setState(tunnel, Tunnel.State.UP, Config.parse(tuned(base, mtu, jc).byteInputStream()))
+            up = true
+            report("Optimizing connection...")
+            if (passesTraffic()) {
+                prefs.edit().putInt("variant", i).apply()
+                report("Connected (Tokyo)")
+                handler.removeCallbacks(check)
+                handler.postDelayed(check, 60000)
+                return
+            }
+            backend.setState(tunnel, Tunnel.State.DOWN, null)
+            Thread.sleep(500)
+        }
+        if (!cancelled) down("AmneziaWG could not connect on this network")
+    }
 
     private val tunnel = object : Tunnel {
         override fun getName() = "bluepine"
@@ -47,7 +91,6 @@ class AwgService : Service() {
         override fun isMetered() = false
         override fun onStateChange(newState: Tunnel.State) {
             up = newState == Tunnel.State.UP
-            report(if (up) "Connected (Tokyo)" else "Not connected")
         }
     }
 
@@ -81,19 +124,19 @@ class AwgService : Service() {
             "up" -> {
                 val text = intent.getStringExtra("config") ?: return START_NOT_STICKY
                 token = intent.getStringExtra("token")
+                cancelled = false
                 worker.execute {
                     try {
-                        backend.setState(tunnel, Tunnel.State.UP, Config.parse(text.byteInputStream()))
-                        up = true
-                        report("Connected (Tokyo)")
-                        handler.removeCallbacks(check)
-                        handler.postDelayed(check, 60000)
+                        connect(text)
                     } catch (e: Exception) {
                         down("Connection failed: ${e.message}")
                     }
                 }
             }
-            "down" -> worker.execute { down("Not connected") }
+            "down" -> {
+                cancelled = true
+                worker.execute { down("Not connected") }
+            }
             else -> if (up) report("Connected (Tokyo)") else { report("Not connected"); stopSelf() }
         }
         return START_NOT_STICKY

@@ -347,11 +347,11 @@ class MainActivity : Activity() {
                 return
             }
             startService(Intent(this, AwgService::class.java).setAction("up")
-                .putExtra("config", awgConfig(s, packageName)).putExtra("token", Api.prefs(this).getString("token", null)))
+                .putExtra("config", awgConfig(s)).putExtra("token", Api.prefs(this).getString("token", null)))
             return
         }
         val i = Intent(this, TunnelService::class.java).putExtra("config", xrayConfig(s))
-        if (auto && !s.isNull("awg")) i.putExtra("fallback", awgConfig(s, packageName))
+        if (auto && !s.isNull("awg")) i.putExtra("fallback", awgConfig(s))
             .putExtra("token", Api.prefs(this).getString("token", null))
         awgMessage = null
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
