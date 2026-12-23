@@ -7,7 +7,7 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.8"
+        versionName = "0.9"
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "API", "\"https://bluepine-note.duckdns.org:8443\"")
     }

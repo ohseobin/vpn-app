@@ -56,13 +56,14 @@ class MainActivity : Activity() {
     private var awgUp = false
     private var awgMessage: String? = null
     private val useAwg get() = Api.prefs(this).getString("protocol", "reality") == "awg"
+    private val auto get() = Api.prefs(this).getString("protocol", "reality") == "auto"
     private val connected get() = TunnelService.running || awgUp
 
     private val awgState = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
             awgUp = i?.getBooleanExtra("up", false) ?: false
             awgMessage = i?.getStringExtra("message")
-            if (awgUp) Api.prefs(this@MainActivity).edit().putString("protocol", "awg").apply()
+            if (awgUp && !auto) Api.prefs(this@MainActivity).edit().putString("protocol", "awg").apply()
         }
     }
     private var since = 0L
@@ -236,7 +237,7 @@ class MainActivity : Activity() {
         body.put(button, 24, dp(132), dp(132))
         body.put(status, 16)
         body.put(time, 6)
-        body.put(card(tr("🇯🇵  Tokyo, Japan", "🇯🇵  일본 도쿄"), if (useAwg) "AmneziaWG" else "VLESS + REALITY", tr("Change ›", "변경 ›")).apply {
+        body.put(card(tr("🇯🇵  Tokyo, Japan", "🇯🇵  일본 도쿄"), if (auto) tr("Auto", "자동") else if (useAwg) "AmneziaWG" else "VLESS + REALITY", tr("Change ›", "변경 ›")).apply {
             setOnClickListener { tab = 1; render() }
         }, 24)
         update = {
@@ -265,9 +266,10 @@ class MainActivity : Activity() {
 
     private fun protocol(body: LinearLayout) {
         body.put(label(tr("Protocol", "프로토콜"), 18f, TEXT, true), 28)
-        listOf(Triple("reality", "VLESS + REALITY", tr("Default", "기본")),
+        listOf(Triple("auto", tr("Auto", "자동"), tr("REALITY first, then AmneziaWG", "REALITY가 안 되면 AmneziaWG")),
+            Triple("reality", "VLESS + REALITY", tr("Default", "기본")),
             Triple("awg", "AmneziaWG", tr("UDP, often faster", "UDP 방식"))).forEach { (id, name, sub) ->
-            val selected = (id == "awg") == useAwg
+            val selected = id == Api.prefs(this).getString("protocol", "reality")
             body.put(card(name, sub, if (selected) tr("✓ Selected", "✓ 선택됨") else "", GREEN).apply {
                 setOnClickListener {
                     if (connected) Toast.makeText(context, tr("Disconnect first", "먼저 연결을 해제하세요"), Toast.LENGTH_SHORT).show()
@@ -349,6 +351,9 @@ class MainActivity : Activity() {
             return
         }
         val i = Intent(this, TunnelService::class.java).putExtra("config", xrayConfig(s))
+        if (auto && !s.isNull("awg")) i.putExtra("fallback", awgConfig(s, packageName))
+            .putExtra("token", Api.prefs(this).getString("token", null))
+        awgMessage = null
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
     }
 }

@@ -68,6 +68,21 @@ class TunnelService : VpnService() {
             running = true
             message = "Connected (Tokyo)"
             handler.postDelayed(check, 60000)
+            val awg = intent.getStringExtra("fallback")
+            val token = intent.getStringExtra("token")
+            if (awg != null) thread {
+                // 자동 모드: REALITY로 실제 통신이 안 되면 AmneziaWG로 바꾼다. 한 번 실패하면 다시 확인한다.
+                val works = (1..2).any {
+                    runCatching { c.measureDelay("https://www.gstatic.com/generate_204") > 0 }.getOrDefault(false)
+                }
+                if (!works) handler.post {
+                    if (core === c) {
+                        startService(Intent(this, AwgService::class.java).setAction("up")
+                            .putExtra("config", awg).putExtra("token", token))
+                        shutdown("Trying AmneziaWG...")
+                    }
+                }
+            }
         } catch (e: Exception) {
             shutdown("Connection failed: ${e.message}")
         }
