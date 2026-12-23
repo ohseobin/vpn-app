@@ -12,18 +12,21 @@ private fun full(vararg outbounds: JSONObject) = obj(
     "outbounds" to arr(*outbounds)
 ).toString()
 
-/** 서버에 Hysteria2가 없으면 null. */
-fun hysteriaConfig(login: JSONObject): String? {
+/** 서버에 없으면 null. obfs면 Salamander 난독화를 씌운 입구를 쓴다. */
+fun hysteriaConfig(login: JSONObject, obfs: Boolean = false): String? {
     val s = login.getJSONObject("server")
-    val h = s.optJSONObject("hysteria") ?: return null
+    val h = s.optJSONObject(if (obfs) "hyobfs" else "hysteria") ?: return null
+    val tls = obj("serverName" to h.getString("sni"), "alpn" to arr("h3"))
+    if (h.has("pin")) tls.put("pinnedPeerCertSha256", h.getString("pin"))
+    val stream = obj(
+        "network" to "hysteria", "security" to "tls", "tlsSettings" to tls,
+        "hysteriaSettings" to obj("version" to 2, "auth" to login.getString("uuid"))
+    )
+    if (obfs) stream.put("finalmask", obj("udp" to arr(obj("type" to "salamander", "settings" to obj("password" to h.getString("password"))))))
     return full(obj(
         "protocol" to "hysteria",
         "settings" to obj("version" to 2, "address" to s.getString("address"), "port" to h.getInt("port")),
-        "streamSettings" to obj(
-            "network" to "hysteria", "security" to "tls",
-            "tlsSettings" to obj("serverName" to h.getString("sni"), "alpn" to arr("h3")),
-            "hysteriaSettings" to obj("version" to 2, "auth" to login.getString("uuid"))
-        )
+        "streamSettings" to stream
     ))
 }
 

@@ -15,7 +15,8 @@ def apply_xray(users):
         st = ib["settings"]
         new = [c for c in st["clients"] if c.get("email") == "reserved"]
         for u in users:
-            if ib["protocol"] == "shadowsocks": c = {"password": ss_key(st["password"], u["uuid"])}
+            if ib["protocol"] == "hysteria": c = {"auth": u["uuid"]}
+            elif ib["protocol"] == "shadowsocks": c = {"password": ss_key(st["password"], u["uuid"])}
             elif ib["tag"] == "xhttp": c = {"id": u["uuid"]}
             else: c = {"id": u["uuid"], "flow": "xtls-rprx-vision"}
             new.append({**c, "email": "u:" + u["name"]})

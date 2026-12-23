@@ -81,6 +81,7 @@ class MainActivity : Activity() {
         "auto" -> tr("Auto", "자동")
         "pine" -> "Pinecone"
         "hy2" -> "Hysteria2"
+        "hyo" -> "Hysteria2 + Salamander"
         "xhttp" -> "XHTTP + REALITY"
         "frag" -> "REALITY + Fragment"
         "ss" -> "Shadowsocks 2022"
@@ -312,6 +313,7 @@ class MainActivity : Activity() {
             Triple("frag", "REALITY + Fragment", tr("Splits the TLS hello", "TLS 인사를 잘게 나눔")),
             Triple("ss", "Shadowsocks 2022", tr("Light; often blocked in China", "가벼움, 중국에선 자주 막힘")),
             Triple("hy2", "Hysteria2", tr("Fast on unstable networks, UDP", "불안정한 망에서 빠름")),
+            Triple("hyo", "Hysteria2 + Salamander", tr("Disguised UDP", "UDP를 위장")),
             Triple("reality", "VLESS + REALITY", tr("Default", "기본")),
             Triple("awg", "AmneziaWG", tr("UDP, often faster", "UDP 방식"))).forEach { (id, name, sub) ->
             val selected = id == Api.prefs(this).getString("protocol", "reality")
@@ -400,6 +402,7 @@ class MainActivity : Activity() {
         val chosen = when (protocolId) {
             "pine" -> pine
             "hy2" -> hy
+            "hyo" -> hysteriaConfig(s, true)
             "xhttp" -> xhttpConfig(s)
             "frag" -> xrayConfig(s, true)
             "ss" -> ssConfig(s)
@@ -412,7 +415,7 @@ class MainActivity : Activity() {
         }
         val i = Intent(this, TunnelService::class.java).putExtra("config", chosen)
         if (auto) {
-            i.putExtra("next", ArrayList(listOfNotNull(xrayConfig(s, true), pine, xhttpConfig(s), hy, ssConfig(s))))
+            i.putExtra("next", ArrayList(listOfNotNull(xrayConfig(s, true), pine, xhttpConfig(s), hy, hysteriaConfig(s, true), ssConfig(s))))
             if (!s.isNull("awg")) i.putExtra("fallback", awgConfig(s))
             i.putExtra("token", Api.prefs(this).getString("token", null))
         }

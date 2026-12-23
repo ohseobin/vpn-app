@@ -39,6 +39,26 @@ if not os.path.exists(INFO):
     with open(INFO, "w") as f: json.dump(info, f)
     os.chmod(INFO, 0o600)
 info = json.load(open(INFO))
+
+# Hysteria2: 도메인이 없으므로 직접 만든 인증서를 쓰고, 앱은 지문(pin)으로 확인한다
+cfg = json.load(open(CONF))
+if not any(i.get("tag") == "hy2" for i in cfg["inbounds"]):
+    crt, keyf = "/usr/local/etc/xray/hy2.crt", "/usr/local/etc/xray/hy2.key"
+    run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", keyf,
+        "-out", crt, "-days", "3650", "-subj", "/CN=node.bluepine", "-addext", "subjectAltName=DNS:node.bluepine")
+    os.chmod(crt, 0o644)
+    os.chmod(keyf, 0o644)
+    pin = hashlib.sha256(subprocess.run(["openssl", "x509", "-in", crt, "-outform", "der"], check=True, capture_output=True).stdout).hexdigest()
+    obfs = secrets.token_urlsafe(18)
+    for tag, port in (("hy2", 8443), ("hy2obfs", 8444)):
+        stream = {"network": "hysteria", "security": "tls", "hysteriaSettings": {"version": 2},
+                  "tlsSettings": {"alpn": ["h3"], "certificates": [{"certificateFile": crt, "keyFile": keyf}]}}
+        if tag == "hy2obfs": stream["finalmask"] = {"udp": [{"type": "salamander", "settings": {"password": obfs}}]}
+        cfg["inbounds"].append({"tag": tag, "port": port, "protocol": "hysteria", "settings": {"version": 2, "clients": []}, "streamSettings": stream})
+    with open(CONF, "w") as f: json.dump(cfg, f, indent=2)
+    info.update(hysteria={"port": 8443, "sni": "node.bluepine", "pin": pin},
+                hyobfs={"port": 8444, "sni": "node.bluepine", "pin": pin, "password": obfs})
+    with open(INFO, "w") as f: json.dump(info, f)
 info.update(id=NODE_ID, name=NAME, tokenHash=hashlib.sha256(TOKEN.encode()).hexdigest())
 with open("/tmp/node.json", "w") as f: json.dump(info, f)
 os.chmod("/tmp/node.json", 0o644)
