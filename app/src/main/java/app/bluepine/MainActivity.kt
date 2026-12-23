@@ -318,7 +318,7 @@ class MainActivity : Activity() {
                 val r = Api.call("/api/status", token = token)
                 runOnUiThread {
                     busy = false
-                    session?.put("expires", r.getLong("expires"))?.let { Api.prefs(this).edit().putString("session", it.toString()).apply() }
+                    session?.put("expires", r.getLong("expires"))?.apply { r.optJSONObject("server")?.let { put("server", it) } }?.let { Api.prefs(this).edit().putString("session", it.toString()).apply() }
                     val ask = VpnService.prepare(this)
                     if (ask != null) startActivityForResult(ask, 1) else connect()
                 }
