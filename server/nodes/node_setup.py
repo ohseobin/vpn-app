@@ -62,6 +62,9 @@ if not any(i.get("tag") == "hy2" for i in cfg["inbounds"]):
 if os.path.exists("/etc/wireguard/wg0.pub"):
     info["wg"] = {"serverKey": open("/etc/wireguard/wg0.pub").read().strip(), "endpoint": ADDRESS + ":51820"}
     with open(INFO, "w") as f: json.dump(info, f)
+if os.path.exists("/etc/vpn-hop") and "hysteria" in info:
+    info["hysteria"]["hop"], info["hyobfs"]["hop"] = "20000-20100", "20101-20200"
+    with open(INFO, "w") as f: json.dump(info, f)
 info.update(id=NODE_ID, name=NAME, tokenHash=hashlib.sha256(TOKEN.encode()).hexdigest())
 with open("/tmp/node.json", "w") as f: json.dump(info, f)
 os.chmod("/tmp/node.json", 0o644)

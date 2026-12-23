@@ -148,6 +148,9 @@ def server_info():
     ob = inbound(inbounds, "hy2obfs")
     if ob and os.environ.get("VPN_DOMAIN"):
         extra["hyobfs"] = {"port": ob["port"], "sni": os.environ["VPN_DOMAIN"], "password": ob["streamSettings"]["finalmask"]["udp"][0]["settings"]["password"]}
+    if os.path.exists(os.environ.get("HOP_MARK", "/etc/vpn-hop")):
+        for key, ports in (("hysteria", "20000-20100"), ("hyobfs", "20101-20200")):
+            if key in extra: extra[key]["hop"] = ports
     xh, ss = inbound(inbounds, "xhttp"), inbound(inbounds, "ss")
     if xh: extra["xhttp"] = {"port": xh["port"], "path": xh["streamSettings"]["xhttpSettings"]["path"]}
     if ss: extra["ss"] = {"port": ss["port"], "method": ss["settings"]["method"], "password": ss["settings"]["password"]}

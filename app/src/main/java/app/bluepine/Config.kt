@@ -13,7 +13,7 @@ private fun full(vararg outbounds: JSONObject) = obj(
 ).toString()
 
 /** 서버에 없으면 null. obfs면 Salamander 난독화를 씌운 입구를 쓴다. */
-fun hysteriaConfig(login: JSONObject, obfs: Boolean = false): String? {
+fun hysteriaConfig(login: JSONObject, obfs: Boolean = false, hop: Boolean = false): String? {
     val s = login.getJSONObject("server")
     val h = s.optJSONObject(if (obfs) "hyobfs" else "hysteria") ?: return null
     val tls = obj("serverName" to h.getString("sni"), "alpn" to arr("h3"))
@@ -23,6 +23,12 @@ fun hysteriaConfig(login: JSONObject, obfs: Boolean = false): String? {
         "hysteriaSettings" to obj("version" to 2, "auth" to login.getString("uuid"))
     )
     if (obfs) stream.put("finalmask", obj("udp" to arr(obj("type" to "salamander", "settings" to obj("password" to h.getString("password"))))))
+    if (hop) {
+        val ports = h.optString("hop")
+        if (ports.isEmpty()) return null
+        val mask = stream.optJSONObject("finalmask") ?: obj().also { stream.put("finalmask", it) }
+        mask.put("quicParams", obj("udpHop" to obj("ports" to ports, "interval" to 10)))
+    }
     return full(obj(
         "protocol" to "hysteria",
         "settings" to obj("version" to 2, "address" to s.getString("address"), "port" to h.getInt("port")),

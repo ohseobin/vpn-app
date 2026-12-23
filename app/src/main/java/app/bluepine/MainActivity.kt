@@ -87,6 +87,7 @@ class MainActivity : Activity() {
         "pine" -> "Pinecone"
         "hy2" -> "Hysteria2"
         "hyo" -> "Hysteria2 + Salamander"
+        "hop" -> "Port Hopping"
         "xhttp" -> "XHTTP + REALITY"
         "frag" -> "REALITY + Fragment"
         "ss" -> "Shadowsocks 2022"
@@ -320,6 +321,7 @@ class MainActivity : Activity() {
             Triple("ss", "Shadowsocks 2022", tr("Light; often blocked in China", "가벼움, 중국에선 자주 막힘")),
             Triple("hy2", "Hysteria2", tr("Fast on unstable networks, UDP", "불안정한 망에서 빠름")),
             Triple("hyo", "Hysteria2 + Salamander", tr("Disguised UDP", "UDP를 위장")),
+            Triple("hop", "Port Hopping", tr("Hysteria2 changing ports", "UDP 포트를 계속 바꿈")),
             Triple("reality", "VLESS + REALITY", tr("Default", "기본")),
             Triple("awg", "AmneziaWG", tr("UDP, often faster", "UDP 방식")),
             Triple("wg", "WireGuard", tr("Fast; easy to block", "빠름, 차단되기 쉬움"))).forEach { (id, name, sub) ->
@@ -411,6 +413,7 @@ class MainActivity : Activity() {
             "pine" -> pine
             "hy2" -> hy
             "hyo" -> hysteriaConfig(s, true)
+            "hop" -> hysteriaConfig(s, true, true)
             "xhttp" -> xhttpConfig(s)
             "frag" -> xrayConfig(s, true)
             "ss" -> ssConfig(s)
@@ -423,7 +426,7 @@ class MainActivity : Activity() {
         }
         awgMessage = null
         if (!auto) return start(Intent(this, TunnelService::class.java).putExtra("config", chosen))
-        val all = listOfNotNull(xrayConfig(s), xrayConfig(s, true), pine, xhttpConfig(s), hy, hysteriaConfig(s, true), ssConfig(s))
+        val all = listOfNotNull(xrayConfig(s), xrayConfig(s, true), pine, xhttpConfig(s), hy, hysteriaConfig(s, true), hysteriaConfig(s, true, true), ssConfig(s))
         val awg = if (s.isNull("awg")) null else awgConfig(s)
         val token = Api.prefs(this).getString("token", null)
         busy = true

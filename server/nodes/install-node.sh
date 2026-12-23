@@ -42,6 +42,7 @@ CONF
 fi
 systemctl enable awg-quick@awg0 && systemctl restart awg-quick@awg0
 bash wg.sh
+bash hop.sh
 python3 node_setup.py "$1" "$2" "$3" "$4"
 mkdir -p /opt/vpn && cp node_sync.py /opt/vpn/
 (umask 077; printf 'API=%s\nNODE_TOKEN=%s\n' "$5" "$4" > /etc/vpn-node.env)
