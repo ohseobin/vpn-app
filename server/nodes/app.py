@@ -1,5 +1,4 @@
 import os, json, time, uuid, hmac, base64, hashlib, secrets, sqlite3, subprocess, html, threading
-import pyotp
 from argon2 import PasswordHasher
 from fastapi import FastAPI, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -247,8 +246,7 @@ def admin(req: Request, msg: str = ""):
     s = session(req)
     if not s:
         return page("""<h2>관리자 로그인</h2><form method=post action=/admin/login>
-<input name=password type=password placeholder=비밀번호 required><br>
-<input name=code inputmode=numeric placeholder="OTP 6자리" required><br><button>로그인</button></form>""")
+<input name=password type=password placeholder=비밀번호 required><br><button>로그인</button></form>""")
     return dashboard(s)
 
 def dashboard(s, notice=""):
@@ -266,20 +264,15 @@ def dashboard(s, notice=""):
     return page(out + f"<form method=post action=/admin/logout>{tok}<button>로그아웃</button></form>")
 
 @app.post("/admin/login")
-def admin_login(req: Request, password: str = Form(...), code: str = Form(...)):
+def admin_login(req: Request, password: str = Form(...)):
     throttle("admin")
     a = q("SELECT * FROM admin WHERE id=1")[0]
-    step = int(time.time()) // 30
-    totp = pyotp.TOTP(a["totp"])
-    used = next((s for s in (step - 1, step, step + 1) if hmac.compare_digest(totp.at(s * 30).encode(), code.encode())), None)
     try:
         ph.verify(a["pw"], password)
-        if used is None or used <= a["last_step"]: raise ValueError
     except Exception:
         fails["admin"].append(time.time())
         raise HTTPException(401, "로그인 실패")
     sid = secrets.token_urlsafe(32)
-    q("UPDATE admin SET last_step=?", (used,))
     q("INSERT INTO sessions VALUES(?,?,?)", (sha(sid), secrets.token_urlsafe(24), int(time.time()) + 1800))
     r = RedirectResponse("/admin", 303)
     r.set_cookie("sid", sid, httponly=True, secure=True, samesite="strict", max_age=1800)
