@@ -183,18 +183,28 @@ class MainActivity : Activity() {
             setText(Api.prefs(context).getString("user", ""))
         }
         val pass = input(tr("Password", "비밀번호")).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        pass.setText(Vault.load(this) ?: "")
+        val remember = CheckBox(this).apply {
+            text = tr("Remember ID and password", "아이디·비밀번호 기억")
+            setTextColor(c(SUB))
+            isChecked = Api.prefs(context).getBoolean("remember", true)
+        }
         val error = label("", 14f, "#F87171", center = true)
         lateinit var button: Button
         button = wide(tr("Log in", "로그인")) {
             val name = user.text.toString().trim()
             val req = JSONObject().put("username", name).put("password", pass.text.toString()).put("device_id", Api.deviceId(this))
+            val keep = remember.isChecked
+            val typed = pass.text.toString()
             button.isEnabled = false
             error.text = ""
             thread {
                 try {
                     val r = Api.call("/api/login", req)
-                    Api.prefs(this).edit().putString("user", name).putString("token", r.getString("token"))
-                        .putString("session", r.toString()).apply()
+                    Api.prefs(this).edit().putString("user", name).putString("account", name).putString("token", r.getString("token"))
+                        .putString("session", r.toString()).putBoolean("remember", keep).apply()
+                    Vault.save(this, if (keep) typed else null)
+                    if (!keep) Api.prefs(this).edit().remove("user").apply()
                     runOnUiThread { tab = 0; render() }
                 } catch (e: Exception) {
                     runOnUiThread {
@@ -208,7 +218,8 @@ class MainActivity : Activity() {
         body.put(label(tr("Start a secure connection", "안전한 연결을 시작하세요"), 15f, SUB, center = true), 8)
         body.put(user, 48)
         body.put(pass, 12)
-        body.put(button, 20, -1, dp(56))
+        body.put(remember, 8)
+        body.put(button, 12, -1, dp(56))
         body.put(error, 16)
         body.put(languageSwitch(), 8)
     }
@@ -272,7 +283,7 @@ class MainActivity : Activity() {
         val date = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(Date(expires * 1000))
         val days = maxOf(0L, (expires - System.currentTimeMillis() / 1000 + 86399) / 86400)
         body.put(label(tr("Account", "계정"), 24f, TEXT, true))
-        body.put(card(Api.prefs(this).getString("user", "") ?: "", tr("ID", "아이디")), 20)
+        body.put(card(Api.prefs(this).getString("account", null) ?: Api.prefs(this).getString("user", "") ?: "", tr("ID", "아이디")), 20)
         body.put(card(date, tr("Expires", "만료일"), tr("$days days left", "${days}일 남음"), GREEN), 12)
         body.put(card(tr("This device", "이 기기"), tr("One device per account", "1계정당 1기기만 사용할 수 있습니다")), 12)
         body.put(card(tr("Version", "버전"), BuildConfig.VERSION_NAME), 12)
