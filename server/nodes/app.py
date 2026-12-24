@@ -495,6 +495,14 @@ def get_page(notice="", status=200):
         ("⚡", "One button", "버튼 하나", "No settings to learn.", "복잡한 설정이 없어요."),
         ("🔀", "Many routes", "여러 연결 방식", "Tries another method when one fails.", "막히면 다른 방식으로 바꿔 시도해요."),
         ("📱", "Android and Windows", "안드로이드·윈도우", "The app tells you when to update.", "새 버전이 나오면 앱이 알려 줘요.")])
+    servers = "".join(f"<div class=srv><i>{f}</i><b>{L(en, ko)}</b><p>{L(c, d)}</p></div>" for f, en, ko, c, d in [
+        ("🇯🇵", "Japan", "일본", "Tokyo", "도쿄"), ("🇸🇬", "Singapore", "싱가포르", "Singapore", "싱가포르"),
+        ("🇺🇸", "USA", "미국", "Oregon", "오리건"), ("🇮🇪", "Ireland", "아일랜드", "Dublin", "더블린")])
+    faq = "".join(f"<details><summary>{L(a, b)}</summary><p>{L(c, d)}</p></details>" for a, b, c, d in [
+        ("How many devices can I use?", "기기는 몇 대까지 되나요?", "One. Logging in on a new phone signs out the old one.", "1대예요. 새 폰에서 로그인하면 이전 폰은 로그아웃돼요."),
+        ("Does it work in China?", "중국에서 되나요?", "We have not tested it inside China yet, so we cannot promise. Have a backup.", "아직 중국 현지에서 시험하지 못해 장담할 수 없어요. 다른 연락 수단도 준비해 주세요."),
+        ("Is there an iPhone app?", "아이폰 앱이 있나요?", "Not yet. Android and Windows only.", "아직 없어요. 안드로이드와 윈도우만 있어요."),
+        ("The install is blocked on my phone.", "폰에서 설치가 막혀요.", "Android may warn about apps from outside the Play Store. Check the message before you choose to continue.", "플레이 스토어 밖의 앱은 안드로이드가 경고할 수 있어요. 안내를 확인한 뒤 진행해 주세요.")])
     return HTMLResponse(f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Bluepine VPN</title><style>
 *{{box-sizing:border-box;margin:0;padding:0}}
@@ -530,27 +538,37 @@ input:focus{{outline:2px solid #4C8DFF}}
 .dl small{{display:block;color:#93A4C3}}.off{{opacity:.5}}
 .ok,.err{{max-width:460px;margin:18px auto;padding:14px;border-radius:14px;text-align:center}}
 .ok{{background:#123A2C;color:#8CF0C0}}.err{{background:#3A1820;color:#FFA5A5}}
+.menu{{display:flex;gap:16px;font-weight:500;font-size:14px}}.menu a{{color:#B7C5E0;text-decoration:none}}
+@media(max-width:560px){{.menu{{display:none}}}}
+html{{scroll-behavior:smooth}}.t{{text-align:center;margin:40px 0 0}}
+.srv{{text-align:center}}.plan{{text-align:center}}.plan strong{{display:block;font-size:28px;margin:8px 0}}.plan a{{display:inline-block;margin-top:12px;background:#4C8DFF;color:#fff;text-decoration:none;border-radius:99px;padding:8px 22px}}
+.faq{{max-width:600px;margin:14px auto}}details{{background:#121B30;border:1px solid #243352;border-radius:16px;padding:14px 18px;margin-top:10px}}summary{{cursor:pointer;font-weight:600}}details p{{color:#93A4C3;margin-top:8px}}
 footer{{text-align:center;color:#6F809F;font-size:13px;padding:12px 0 30px}}
 </style>
-<main><nav><span>🌲 Bluepine</span><button id=lang type=button>한국어</button></nav>
+<main><nav><span>🌲 Bluepine VPN</span><div class=menu><a href=#download>{L("Download", "다운로드")}</a><a href=#servers>{L("Servers", "서버")}</a><a href=#price>{L("Pricing", "요금")}</a><a href=#faq>FAQ</a></div><button id=lang type=button>한국어</button></nav>
 <header>{MASCOT}<h1>{L("One tap. You're connected.", "버튼 하나로 연결")}</h1>
 <p class=sub>{L("A simple VPN for Android and Windows.", "안드로이드와 윈도우에서 쓰는 간단한 VPN")}</p><div class=places>{places}</div>
 <p class=sub style=margin-top:16px>{L("Built for travelers and students heading to restricted networks. Not yet tested inside China.", "중국 여행·유학처럼 막힌 환경을 목표로 만들고 있어요. 아직 중국 현지 테스트 전이에요.")}</p></header>
 {notice}
-<section><h2>{L("Try it free for 7 days", "7일 무료 체험")}</h2><p class=sub>{L("1 device. No payment info.", "기기 1대 · 결제 정보 없음")}</p>
+<section id=download><h2>{L("Try it free for 7 days", "7일 무료 체험")}</h2><p class=sub>{L("1 device. No payment info.", "기기 1대 · 결제 정보 없음")}</p>
 <form method=post action=/signup><input name=name aria-label=ID placeholder="ID (3-20, A-Z 0-9)" pattern="[A-Za-z0-9_-]{{3,20}}" autocomplete=username required>
 <input name=password type=password aria-label=Password placeholder="Password (8+)" minlength=8 maxlength=128 autocomplete=new-password required>
 <button class=go>{L("Start free", "무료로 시작")}</button></form>
 <div class=dls>{button("apk", "Android")}{button("windows", "Windows")}</div></section>
-<div class=grid>{cards}</div>
+<h2 class=t>{L("Why Bluepine", "블루파인의 특징")}</h2><div class=grid>{cards}</div>
+<h2 class=t id=servers>{L("Server locations", "서버 위치")}</h2><div class=grid>{servers}</div>
+<h2 class=t id=price>{L("Pricing", "요금 안내")}</h2><div class=grid>
+<div class=plan><b>{L("Free trial", "무료 체험")}</b><strong>{L("7 days free", "7일 무료")}</strong><p>{L("1 device. All servers. No payment info.", "기기 1대 · 모든 서버 · 결제 정보 없음")}</p><a href=#download>{L("Start now", "지금 시작")}</a></div>
+<div class=plan><b>{L("Paid plan", "유료 이용권")}</b><strong>{L("Coming soon", "준비 중")}</strong><p>{L("Price and payment are not open yet.", "가격과 결제는 아직 열지 않았어요.")}</p></div></div>
 <section><h2>{L("How to install", "설치 방법")}</h2>
 <p class=sub>{L("Android: allow installs from this source when asked. Windows: extract all files, then run Bluepine.exe.", '안드로이드: "이 출처 허용"을 켜 주세요. 윈도우: 압축을 모두 풀고 Bluepine.exe를 실행하세요.')}</p></section>
+<h2 class=t id=faq>{L("Questions", "자주 묻는 질문")}</h2><div class=faq>{faq}</div>
 <footer>{L("Test version, may not connect on every network. Some countries restrict VPN use; check local law first.", "시험 버전이라 연결되지 않을 수 있어요. VPN을 제한하는 나라가 있으니 현지 법을 먼저 확인해 주세요.")}</footer></main>
 <script>
 var b=document.getElementById("lang");
 function set(k){{document.body.classList.toggle("kr",k);b.textContent=k?"English":"한국어";document.documentElement.lang=k?"ko":"en";try{{localStorage.lang=k?"ko":"en"}}catch(e){{}}}}
 var saved;try{{saved=localStorage.lang}}catch(e){{}}
-set(saved?saved==="ko":navigator.language.startsWith("ko"));
+set(saved!=="en");
 b.onclick=function(){{set(!document.body.classList.contains("kr"))}};
 </script></html>""", status)
 
