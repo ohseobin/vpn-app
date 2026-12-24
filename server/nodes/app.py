@@ -476,30 +476,82 @@ def signup(req: Request, name: str = Form("", max_length=64), password: str = Fo
 def get_page_route():
     return get_page()
 
+MASCOT = """<div class=pet><span class=ring></span><span class=ring></span><svg viewBox="0 0 120 120" role=img aria-label="Bluepine mascot">
+<path d="M60 22c2-9 10-14 18-12-1 9-8 14-18 12z" fill="#34D399"/><ellipse cx="60" cy="66" rx="36" ry="44" fill="#8B5E3C"/>
+<path d="M28 52q11 14 21 0q11 14 22 0q11 14 21 0M27 84q11 13 22 0q11 13 22 0q11 13 22 0" fill="none" stroke="#6B4429" stroke-width="3"/>
+<ellipse cx="60" cy="68" rx="25" ry="19" fill="#F6E3C5"/><circle cx="50" cy="65" r="4" fill="#22170F"/><circle cx="70" cy="65" r="4" fill="#22170F"/>
+<circle cx="51.5" cy="63.5" r="1.3" fill="#fff"/><circle cx="71.5" cy="63.5" r="1.3" fill="#fff"/><circle cx="43" cy="74" r="4" fill="#F4A6A6"/><circle cx="77" cy="74" r="4" fill="#F4A6A6"/>
+<path d="M54 73q6 7 12 0" fill="none" stroke="#22170F" stroke-width="2.5" stroke-linecap="round"/></svg></div>"""
+
 def get_page(notice="", status=200):
     info = releases()
+    def L(en, ko): return f"<span class=en>{en}</span><span class=ko>{ko}</span>"
     def button(kind, label):
         v = info.get(kind)
-        if not v: return f"<p class=sub>{label}: 준비 중 / coming soon</p>"
-        return f"<a class=btn href=/download/{FILES[kind][0]}>{label}<br><small>v{v['version']} · {v['size'] // 1_000_000} MB</small></a>"
+        if not v: return f"<span class='dl off'><b>{label}</b><small>{L('Coming soon', '준비 중')}</small></span>"
+        return f"<a class=dl href=/download/{FILES[kind][0]}><b>{label}</b><small>v{v['version']} · {v['size'] // 1_000_000} MB</small></a>"
+    places = "".join(f"<span>{f} {L(en, ko)}</span>" for f, en, ko in [("🇯🇵", "Japan", "일본"), ("🇸🇬", "Singapore", "싱가포르"), ("🇺🇸", "USA", "미국"), ("🇮🇪", "Ireland", "아일랜드")])
+    cards = "".join(f"<div><i>{icon}</i><b>{L(a, b)}</b><p>{L(c, d)}</p></div>" for icon, a, b, c, d in [
+        ("⚡", "One button", "버튼 하나", "No settings to learn.", "복잡한 설정이 없어요."),
+        ("🔀", "Many routes", "여러 연결 방식", "Tries another method when one fails.", "막히면 다른 방식으로 바꿔 시도해요."),
+        ("📱", "Android and Windows", "안드로이드·윈도우", "The app tells you when to update.", "새 버전이 나오면 앱이 알려 줘요.")])
     return HTMLResponse(f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Bluepine VPN</title><style>body{{background:#080E1C;color:#F1F5F9;font:16px/1.7 system-ui,sans-serif;max-width:460px;margin:0 auto;padding:40px 20px;text-align:center;word-break:keep-all}}
-h1{{font-size:34px;margin:0}}.sub{{color:#8B9BB4}}.ok{{color:#5CE0A0}}.err{{color:#FF8A8A}}input{{box-sizing:border-box;width:100%;margin-top:8px;padding:12px;border-radius:12px;border:1px solid #1F2B45;background:#080E1C;color:#fff;font:inherit}}button{{width:100%;border:0;font:inherit;cursor:pointer}}.btn{{display:block;background:#4C8DFF;color:#fff;text-decoration:none;font-weight:700;border-radius:20px;padding:14px;margin-top:14px}}
-section{{background:#121B30;border:1px solid #1F2B45;border-radius:20px;padding:16px;margin-top:20px;text-align:left}}</style>
-<div style=font-size:64px>🌲</div><h1>Bluepine VPN</h1><p class=sub>One button to connect · 버튼 하나로 연결</p>
+<title>Bluepine VPN</title><style>
+*{{box-sizing:border-box;margin:0;padding:0}}
+body{{background:radial-gradient(900px 500px at 50% -100px,#1B3A78 0,#080E1C 70%) no-repeat #080E1C;color:#F1F5F9;font:16px/1.65 system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;word-break:keep-all}}
+main{{max-width:880px;margin:0 auto;padding:20px}}
+.ko,body.kr .en{{display:none}}body.kr .ko{{display:inline}}
+nav{{display:flex;justify-content:space-between;align-items:center;font-weight:700}}
+nav button{{background:none;border:1px solid #2A3A5C;color:#B7C5E0;border-radius:99px;padding:5px 14px;cursor:pointer;font:inherit;font-size:14px}}
+header{{text-align:center;padding:44px 0 28px}}
+.pet{{position:relative;width:220px;height:200px;margin:0 auto}}
+.pet svg{{position:absolute;left:35px;top:20px;width:150px;height:150px;animation:bob 3s ease-in-out infinite;filter:drop-shadow(0 12px 30px #4C8DFF66)}}
+.ring{{position:absolute;left:20px;top:8px;width:180px;height:180px;border:2px solid #4C8DFF;border-radius:50%;opacity:0;animation:ping 3s ease-out infinite}}
+.ring+.ring{{animation-delay:1.5s}}
+@keyframes bob{{50%{{transform:translateY(-10px)}}}}
+@keyframes ping{{0%{{transform:scale(.6);opacity:.7}}100%{{transform:scale(1.25);opacity:0}}}}
+h1{{background:linear-gradient(90deg,#8DB8FF,#5CE0C0,#C9A6FF);-webkit-background-clip:text;background-clip:text;color:transparent}}
+.grid>div{{transition:transform .2s,border-color .2s}}.grid>div:hover{{transform:translateY(-4px);border-color:#4C8DFF}}
+@media(prefers-reduced-motion:reduce){{*{{animation:none!important;transition:none!important}}}}
+h1{{font-size:clamp(30px,7vw,48px);line-height:1.2;margin:10px 0}}
+.sub{{color:#93A4C3}}
+.places{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:18px}}
+.places>span{{background:#121B30;border:1px solid #243352;border-radius:99px;padding:5px 14px;font-size:14px}}
+.grid{{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));margin-top:14px}}
+.grid>div,section{{background:#121B30cc;border:1px solid #243352;border-radius:22px;padding:20px}}
+.grid i{{font-style:normal;font-size:28px}}.grid b{{display:block;margin-top:6px}}.grid p{{color:#93A4C3;font-size:14px}}
+section{{max-width:460px;margin:22px auto;text-align:center}}
+h2{{font-size:21px;margin-bottom:4px}}
+input{{width:100%;margin-top:10px;padding:13px 14px;border-radius:13px;border:1px solid #2A3A5C;background:#080E1C;color:#fff;font:inherit}}
+input:focus{{outline:2px solid #4C8DFF}}
+.go{{width:100%;margin-top:14px;border:0;border-radius:15px;padding:15px;background:linear-gradient(90deg,#4C8DFF,#35C9B0);color:#fff;font:700 17px system-ui,sans-serif;cursor:pointer}}
+.dls{{display:flex;gap:12px;margin-top:14px}}
+.dl{{flex:1;display:block;border:1px solid #4C8DFF;border-radius:15px;padding:12px;color:#fff;text-decoration:none}}
+.dl small{{display:block;color:#93A4C3}}.off{{opacity:.5}}
+.ok,.err{{max-width:460px;margin:18px auto;padding:14px;border-radius:14px;text-align:center}}
+.ok{{background:#123A2C;color:#8CF0C0}}.err{{background:#3A1820;color:#FFA5A5}}
+footer{{text-align:center;color:#6F809F;font-size:13px;padding:12px 0 30px}}
+</style>
+<main><nav><span>🌲 Bluepine</span><button id=lang type=button>한국어</button></nav>
+<header>{MASCOT}<h1>{L("One tap. You're connected.", "버튼 하나로 연결")}</h1>
+<p class=sub>{L("A simple VPN for Android and Windows.", "안드로이드와 윈도우에서 쓰는 간단한 VPN")}</p><div class=places>{places}</div></header>
 {notice}
-<section style=text-align:center><b>🇯🇵 일본 · 🇸🇬 싱가포르 · 🇺🇸 미국 · 🇮🇪 아일랜드</b><br>
-복잡한 설정 없이 버튼 하나. 막히기 쉬운 환경을 위해 여러 연결 방식을 자동으로 바꿔 가며 시도해요.<br>
-<span class=sub>No setup. One button. Tries several connection methods automatically.</span></section>
-<section><b>7일 무료 체험 · 7-day free trial</b><br>기기 1대, 결제 정보 없음. 1 device, no payment info.
-<form method=post action=/signup><input name=name placeholder="ID (영문·숫자 3~20자)" pattern="[A-Za-z0-9_-]{{3,20}}" autocomplete=username required>
-<input name=password type=password placeholder="Password (8자 이상)" minlength=8 maxlength=128 autocomplete=new-password required>
-<button class=btn>무료로 시작 · Start free</button></form></section>
-{button("apk", "Android")}{button("windows", "Windows")}
-<section><b>설치 / Install</b><br>Android: 설치할 때 "이 출처 허용"을 켜 주세요. Allow installs from this source.<br>
-Windows: 압축을 모두 풀고 Bluepine.exe 실행. Extract all, then run Bluepine.exe.</section>
-<section><b>알아 두세요 / Note</b><br>시험 버전이라 연결되지 않을 수 있어요. VPN을 제한하는 나라가 있으니 현지 법을 먼저 확인해 주세요.<br>
-Test version. Some countries restrict VPN use; check local law first.</section></html>""", status)
+<section><h2>{L("Try it free for 7 days", "7일 무료 체험")}</h2><p class=sub>{L("1 device. No payment info.", "기기 1대 · 결제 정보 없음")}</p>
+<form method=post action=/signup><input name=name aria-label=ID placeholder="ID (3-20, A-Z 0-9)" pattern="[A-Za-z0-9_-]{{3,20}}" autocomplete=username required>
+<input name=password type=password aria-label=Password placeholder="Password (8+)" minlength=8 maxlength=128 autocomplete=new-password required>
+<button class=go>{L("Start free", "무료로 시작")}</button></form>
+<div class=dls>{button("apk", "Android")}{button("windows", "Windows")}</div></section>
+<div class=grid>{cards}</div>
+<section><h2>{L("How to install", "설치 방법")}</h2>
+<p class=sub>{L("Android: allow installs from this source when asked. Windows: extract all files, then run Bluepine.exe.", '안드로이드: "이 출처 허용"을 켜 주세요. 윈도우: 압축을 모두 풀고 Bluepine.exe를 실행하세요.')}</p></section>
+<footer>{L("Test version, may not connect on every network. Some countries restrict VPN use; check local law first.", "시험 버전이라 연결되지 않을 수 있어요. VPN을 제한하는 나라가 있으니 현지 법을 먼저 확인해 주세요.")}</footer></main>
+<script>
+var b=document.getElementById("lang");
+function set(k){{document.body.classList.toggle("kr",k);b.textContent=k?"English":"한국어";document.documentElement.lang=k?"ko":"en";try{{localStorage.lang=k?"ko":"en"}}catch(e){{}}}}
+var saved;try{{saved=localStorage.lang}}catch(e){{}}
+set(saved?saved==="ko":navigator.language.startsWith("ko"));
+b.onclick=function(){{set(!document.body.classList.contains("kr"))}};
+</script></html>""", status)
 
 @app.on_event("startup")
 def start():
