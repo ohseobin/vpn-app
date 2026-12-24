@@ -1,4 +1,4 @@
-import os, json, time, uuid, hmac, base64, hashlib, secrets, sqlite3, subprocess, html, threading, tempfile, urllib.request
+import os, re, json, time, uuid, hmac, base64, hashlib, secrets, sqlite3, subprocess, html, threading, tempfile, urllib.request
 from argon2 import PasswordHasher
 from fastapi import FastAPI, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse
@@ -24,6 +24,9 @@ def q(sql, args=()):
 def init():
     q("CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, pw TEXT, uuid TEXT, expires INT, active INT DEFAULT 1, device TEXT, token TEXT, last INT)")
     q("CREATE TABLE IF NOT EXISTS devices(name TEXT, device TEXT, token TEXT, last INT, PRIMARY KEY(name, device))")
+    q("CREATE TABLE IF NOT EXISTS trials(device TEXT PRIMARY KEY, name TEXT)")
+    if "trial" not in [c["name"] for c in q("PRAGMA table_info(users)")]:
+        q("ALTER TABLE users ADD COLUMN trial INT DEFAULT 0")
     if "max_devices" not in [c["name"] for c in q("PRAGMA table_info(users)")]:
         q("ALTER TABLE users ADD COLUMN max_devices INT DEFAULT 1")
         q("INSERT OR IGNORE INTO devices SELECT name, device, token, last FROM users WHERE device IS NOT NULL AND token IS NOT NULL")
@@ -215,6 +218,11 @@ def login(b: Login, req: Request):
         raise HTTPException(401, "Wrong ID or password.")
     u = rows[0]; usable(u)
     dev = sha(b.device_id)
+    if u["trial"]:
+        used = q("SELECT name FROM trials WHERE device=?", (dev,))
+        if used and used[0]["name"] != u["name"]:
+            raise HTTPException(403, "This device already used a free trial.")
+        q("INSERT OR IGNORE INTO trials VALUES(?,?)", (dev, u["name"]))
     token = secrets.token_urlsafe(32)
     # 기기 수를 넘으면 가장 오래전에 로그인한 기기부터 자동 로그아웃한다.
     q("DELETE FROM devices WHERE name=? AND device=?", (u["name"], dev))
@@ -317,6 +325,7 @@ def do(req: Request, csrf: str = Form(...), name: str = Form(...), action: str =
     s = checked(req, csrf)
     pw = None
     if action in ("add7", "add30"):
+        q("UPDATE users SET trial=0 WHERE name=?", (name,))  # 관리자가 연장하면 정식 계정
         q("UPDATE users SET expires=max(expires,?)+? WHERE name=?", (int(time.time()), int(action[3:]) * 86400, name))
     elif action == "toggle":
         q("UPDATE users SET active=1-active WHERE name=?", (name,))
@@ -441,8 +450,33 @@ def download(name: str):
             return FileResponse(os.path.join(RELEASES, file), media_type=mime, filename=file)
     raise HTTPException(404)
 
+signups = {}  # 접속 주소 해시 -> 가입 시각. 메모리에만 두고 디스크에는 남기지 않는다.
+SIGNUPS_PER_DAY = 30
+
+@app.post("/signup")
+def signup(req: Request, name: str = Form("", max_length=64), password: str = Form("", max_length=128)):
+    now = time.time()
+    for k in [k for k, t in signups.items() if now - t > 86400]: signups.pop(k, None)
+    who = sha(req.headers.get("x-client-ip") or req.client.host)
+    def fail(ko, en): return get_page(f"<p class=err>{ko}<br>{en}</p>", 400)
+    if not re.fullmatch("[A-Za-z0-9_-]{3,20}", name): return fail("아이디는 영문·숫자 3~20자예요.", "ID: 3-20 letters or numbers.")
+    if len(password) < 8: return fail("비밀번호는 8자 이상이에요.", "Password: at least 8 characters.")
+    if who in signups: return fail("무료 체험은 하루에 한 번만 만들 수 있어요.", "One free trial per day.")
+    if len(signups) >= SIGNUPS_PER_DAY: return fail("오늘 무료 체험이 마감됐어요.", "Today's free trials are full.")
+    if q("SELECT 1 FROM users WHERE lower(name)=lower(?)", (name,)): return fail("이미 있는 아이디예요.", "That ID is taken.")
+    signups[who] = now
+    try:
+        q("INSERT INTO users(name,pw,uuid,expires,max_devices,trial) VALUES(?,?,?,?,1,1)", (name, ph.hash(password), str(uuid.uuid4()), int(now) + 7 * 86400))
+    except sqlite3.IntegrityError:
+        return fail("이미 있는 아이디예요.", "That ID is taken.")
+    q("INSERT INTO audit VALUES(?,?,?)", (int(now), "signup", name))
+    return get_page(f"<p class=ok><b>{html.escape(name)}</b> 계정을 만들었어요! 7일 동안 무료예요. 아래에서 앱을 받아 로그인하세요.<br>Account created. Free for 7 days: download the app below and log in.</p>")
+
 @app.get("/get")
-def get_page():
+def get_page_route():
+    return get_page()
+
+def get_page(notice="", status=200):
     info = releases()
     def button(kind, label):
         v = info.get(kind)
@@ -450,14 +484,22 @@ def get_page():
         return f"<a class=btn href=/download/{FILES[kind][0]}>{label}<br><small>v{v['version']} · {v['size'] // 1_000_000} MB</small></a>"
     return HTMLResponse(f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Bluepine VPN</title><style>body{{background:#080E1C;color:#F1F5F9;font:16px/1.7 system-ui,sans-serif;max-width:460px;margin:0 auto;padding:40px 20px;text-align:center;word-break:keep-all}}
-h1{{font-size:34px;margin:0}}.sub{{color:#8B9BB4}}.btn{{display:block;background:#4C8DFF;color:#fff;text-decoration:none;font-weight:700;border-radius:20px;padding:14px;margin-top:14px}}
+h1{{font-size:34px;margin:0}}.sub{{color:#8B9BB4}}.ok{{color:#5CE0A0}}.err{{color:#FF8A8A}}input{{box-sizing:border-box;width:100%;margin-top:8px;padding:12px;border-radius:12px;border:1px solid #1F2B45;background:#080E1C;color:#fff;font:inherit}}button{{width:100%;border:0;font:inherit;cursor:pointer}}.btn{{display:block;background:#4C8DFF;color:#fff;text-decoration:none;font-weight:700;border-radius:20px;padding:14px;margin-top:14px}}
 section{{background:#121B30;border:1px solid #1F2B45;border-radius:20px;padding:16px;margin-top:20px;text-align:left}}</style>
 <div style=font-size:64px>🌲</div><h1>Bluepine VPN</h1><p class=sub>One button to connect · 버튼 하나로 연결</p>
+{notice}
+<section style=text-align:center><b>🇯🇵 일본 · 🇸🇬 싱가포르 · 🇺🇸 미국 · 🇮🇪 아일랜드</b><br>
+복잡한 설정 없이 버튼 하나. 막히기 쉬운 환경을 위해 여러 연결 방식을 자동으로 바꿔 가며 시도해요.<br>
+<span class=sub>No setup. One button. Tries several connection methods automatically.</span></section>
+<section><b>7일 무료 체험 · 7-day free trial</b><br>기기 1대, 결제 정보 없음. 1 device, no payment info.
+<form method=post action=/signup><input name=name placeholder="ID (영문·숫자 3~20자)" pattern="[A-Za-z0-9_-]{{3,20}}" autocomplete=username required>
+<input name=password type=password placeholder="Password (8자 이상)" minlength=8 maxlength=128 autocomplete=new-password required>
+<button class=btn>무료로 시작 · Start free</button></form></section>
 {button("apk", "Android")}{button("windows", "Windows")}
 <section><b>설치 / Install</b><br>Android: 설치할 때 "이 출처 허용"을 켜 주세요. Allow installs from this source.<br>
 Windows: 압축을 모두 풀고 Bluepine.exe 실행. Extract all, then run Bluepine.exe.</section>
-<section><b>알아 두세요 / Note</b><br>계정은 운영자가 발급해요. 시험 버전이라 연결되지 않을 수 있어요. VPN을 제한하는 나라가 있으니 현지 법을 먼저 확인해 주세요.<br>
-Accounts are issued by the operator. Test version. Some countries restrict VPN use; check local law first.</section></html>""")
+<section><b>알아 두세요 / Note</b><br>시험 버전이라 연결되지 않을 수 있어요. VPN을 제한하는 나라가 있으니 현지 법을 먼저 확인해 주세요.<br>
+Test version. Some countries restrict VPN use; check local law first.</section></html>""", status)
 
 @app.on_event("startup")
 def start():
