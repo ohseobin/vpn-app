@@ -76,11 +76,24 @@ class TunnelService : VpnService() {
                 val works = (1..2).any {
                     runCatching { c.measureDelay("https://www.gstatic.com/generate_204") > 0 }.getOrDefault(false)
                 }
-                if (!works) handler.post {
+                // 연결된 뒤에도 30초마다 확인해서, 두 번 연속 끊기면 다음 방식으로 바꾼다.
+                var queue: List<String> = next
+                if (works) {
+                    Api.prefs(this).edit().putString("lastGood", config).apply()
+                    var misses = 0
+                    while (core === c && misses < 2) {
+                        Thread.sleep(30_000)
+                        if (core !== c) return@thread
+                        val ok = runCatching { c.measureDelay("https://www.gstatic.com/generate_204") > 0 }.getOrDefault(false)
+                        misses = if (ok) 0 else misses + 1
+                    }
+                    queue = next + config
+                }
+                handler.post {
                     if (core !== c) return@post
                     val again = Intent(this, TunnelService::class.java)
-                    if (next.isNotEmpty()) {
-                        again.putExtra("config", next[0]).putExtra("next", ArrayList(next.drop(1)))
+                    if (queue.isNotEmpty()) {
+                        again.putExtra("config", queue[0]).putExtra("next", ArrayList(queue.drop(1)))
                             .putExtra("fallback", awg).putExtra("token", token)
                         restart(again)
                     } else {

@@ -460,7 +460,9 @@ class MainActivity : Activity() {
         }
         val delays = pool.invokeAll(jobs, 8, TimeUnit.SECONDS).map { f -> runCatching { f.get() }.getOrDefault(-1L) }
         pool.shutdownNow()
-        return configs.indices.sortedBy { if (delays[it] > 0) delays[it] else Long.MAX_VALUE }.map { configs[it] }
+        // 시험이 모두 실패해도 지난번에 성공한 방식을 먼저 시도한다.
+        val last = Api.prefs(this).getString("lastGood", null)
+        return configs.indices.sortedBy { if (delays[it] > 0) delays[it] else if (configs[it] == last) Long.MAX_VALUE - 1 else Long.MAX_VALUE }.map { configs[it] }
     }
 
     private fun start(i: Intent) {

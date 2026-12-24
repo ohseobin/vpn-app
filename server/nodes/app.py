@@ -534,7 +534,8 @@ footer{{text-align:center;color:#6F809F;font-size:13px;padding:12px 0 30px}}
 </style>
 <main><nav><span>🌲 Bluepine</span><button id=lang type=button>한국어</button></nav>
 <header>{MASCOT}<h1>{L("One tap. You're connected.", "버튼 하나로 연결")}</h1>
-<p class=sub>{L("A simple VPN for Android and Windows.", "안드로이드와 윈도우에서 쓰는 간단한 VPN")}</p><div class=places>{places}</div></header>
+<p class=sub>{L("A simple VPN for Android and Windows.", "안드로이드와 윈도우에서 쓰는 간단한 VPN")}</p><div class=places>{places}</div>
+<p class=sub style=margin-top:16px>{L("Built for travelers and students heading to restricted networks. Not yet tested inside China.", "중국 여행·유학처럼 막힌 환경을 목표로 만들고 있어요. 아직 중국 현지 테스트 전이에요.")}</p></header>
 {notice}
 <section><h2>{L("Try it free for 7 days", "7일 무료 체험")}</h2><p class=sub>{L("1 device. No payment info.", "기기 1대 · 결제 정보 없음")}</p>
 <form method=post action=/signup><input name=name aria-label=ID placeholder="ID (3-20, A-Z 0-9)" pattern="[A-Za-z0-9_-]{{3,20}}" autocomplete=username required>
