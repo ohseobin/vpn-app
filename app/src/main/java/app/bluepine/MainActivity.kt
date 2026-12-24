@@ -29,12 +29,12 @@ import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
 
-private const val BG = "#0B1220"
-private const val CARD = "#162033"
-private const val LINE = "#26344D"
+private const val BG = "#080E1C"
+private const val CARD = "#121B30"
+private const val LINE = "#1F2B45"
 private const val TEXT = "#F1F5F9"
 private const val SUB = "#8B9BB4"
-private const val BLUE = "#3B82F6"
+private const val BLUE = "#4C8DFF"
 private const val GREEN = "#34D399"
 
 class MainActivity : Activity() {
@@ -146,8 +146,9 @@ class MainActivity : Activity() {
 
     private fun card(title: String, sub: String, right: String = "", color: String = SUB) = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
-        background = shape(CARD, 16, LINE)
-        setPadding(dp(18), dp(16), dp(18), dp(16))
+        background = shape(CARD, 20)
+        foreground = obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground)).let { a -> a.getDrawable(0).also { a.recycle() } }
+        setPadding(dp(20), dp(17), dp(20), dp(17))
         val texts = column()
         texts.put(label(title, 16f, TEXT, true))
         texts.put(label(sub, 13f, SUB), 2)
@@ -160,7 +161,7 @@ class MainActivity : Activity() {
         isAllCaps = false
         textSize = 16f
         setTextColor(Color.WHITE)
-        background = shape(fill, 16)
+        background = shape(fill, 28)
         stateListAnimator = null
         setOnClickListener { action() }
     }
@@ -205,10 +206,13 @@ class MainActivity : Activity() {
             when (tab) { 0 -> home(body); 1 -> servers(body); else -> account(body) }
             val bar = LinearLayout(this).apply { setBackgroundColor(c(CARD)) }
             listOf(tr("Home", "홈"), tr("Servers", "서버"), tr("Account", "계정")).forEachIndexed { i, name ->
-                val item = label(name, 14f, if (i == tab) BLUE else SUB, i == tab, true).apply {
-                    setPadding(0, dp(18), 0, dp(18))
+                val color = if (i == tab) BLUE else SUB
+                val item = column().apply {
+                    setPadding(0, dp(10), 0, dp(12))
                     setOnClickListener { tab = i; render() }
                 }
+                item.put(NavIcon(this, i, c(color)), 0, dp(26), dp(26))
+                item.put(label(name, 12f, color, i == tab, true), 3)
                 bar.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
             }
             root.addView(bar)
@@ -254,9 +258,10 @@ class MainActivity : Activity() {
                 }
             }
         }
-        body.put(label("Bluepine", 34f, TEXT, true, true), 72)
+        body.put(label("🌲", 56f, center = true), 48)
+        body.put(label("Bluepine", 34f, TEXT, true, true), 8)
         body.put(label(tr("Start a secure connection", "안전한 연결을 시작하세요"), 15f, SUB, center = true), 8)
-        body.put(user, 48)
+        body.put(user, 36)
         body.put(pass, 12)
         body.put(remember, 8)
         body.put(button, 12, -1, dp(56))
@@ -269,18 +274,18 @@ class MainActivity : Activity() {
     private fun home(body: LinearLayout) {
         val status = label("", 22f, TEXT, true, true)
         val time = label("", 15f, SUB, center = true)
-        val button = label("", 22f, TEXT, true, true).apply { setOnClickListener { toggle() } }
-        body.put(label("Bluepine", 22f, TEXT, true, true))
+        val button = PowerButton(this).apply { setOnClickListener { toggle() } }
+        body.put(label("Bluepine", 20f, TEXT, true, true))
         val map = MapView(this)
         map.location = place[0]
         map.city = if (place[0] == "tokyo") "Tokyo" else place[2]
-        body.put(map, 16, -1, dp(220))
-        body.put(button, 24, dp(132), dp(132))
-        body.put(status, 16)
-        body.put(time, 6)
+        body.put(map, 16, -1, dp(240))
+        body.put(status, 20)
+        body.put(button, 8, dp(176), dp(176))
+        body.put(time, 4)
         body.put(card(place[1] + "  " + tr(place[2], place[3]), protocolName, tr("Change ›", "변경 ›")).apply {
             setOnClickListener { tab = 1; render() }
-        }, 24)
+        }, 20)
         update = {
             val on = connected
             map.connected = on
@@ -291,8 +296,7 @@ class MainActivity : Activity() {
                 shown = key
                 status.text = if (busy) tr("Checking...", "확인 중...") else if (on) tr("Protected", "보호됨") else tr("Not protected", "보호되지 않음")
                 status.setTextColor(c(if (on) GREEN else TEXT))
-                button.text = if (on) tr("Disconnect", "연결 해제") else tr("Connect", "연결")
-                button.background = shape(if (on) "#0F3D33" else "#16294D", 100, if (on) GREEN else BLUE, 6)
+                button.on = on
             }
         }
     }
