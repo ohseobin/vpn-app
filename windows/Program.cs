@@ -134,7 +134,50 @@ class MainForm : Form
         };
         timer.Tick += async (_, _) => await Check();
         FormClosing += (_, _) => Disconnect(null);
+        Shown += async (_, _) => await Update();
         SystemEvents.SessionEnding += (_, _) => Disconnect(null);
+    }
+
+    // 새 버전이 있으면 받아서, 앱이 닫힌 뒤 파일을 덮어쓰고 다시 켠다.
+    async Task Update()
+    {
+        try
+        {
+            var all = JsonNode.Parse(await http.GetStringAsync("/api/version"));
+            var info = all?["windows"];
+            if (info == null) return;
+            var mine = typeof(Program).Assembly.GetName().Version?.Build ?? 0;
+            if ((int)info["version"] <= mine) return;
+            if (MessageBox.Show(T("A new version is available. Update now?", "새 버전이 나왔어요. 업데이트할까요?"), "Bluepine",
+                    MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            Say(T("Downloading update…", "업데이트 받는 중…"), Sub);
+            button.Enabled = false;
+            var work = Path.Combine(Dir, "update");
+            if (Directory.Exists(work)) Directory.Delete(work, true);
+            Directory.CreateDirectory(work);
+            var zip = Path.Combine(work, "app.zip");
+            using (var big = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromMinutes(10) })
+            using (var from = await big.GetStreamAsync(new Uri(http.BaseAddress, "/download/bluepine-windows.zip")))
+            using (var to = File.Create(zip)) await from.CopyToAsync(to);
+            using (var check = File.OpenRead(zip))
+                if (!Convert.ToHexString(SHA256.HashData(check)).Equals((string)info["sha256"], StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException();
+            var fresh = Path.Combine(work, "files");
+            System.IO.Compression.ZipFile.ExtractToDirectory(zip, fresh);
+            var script = Path.Combine(work, "update.cmd");
+            var target = AppContext.BaseDirectory.TrimEnd('\\');
+            File.WriteAllText(script, "@echo off\r\nchcp 65001 >nul\r\n" +
+                ":wait\r\ntimeout /t 1 /nobreak >nul\r\n" +
+                $"tasklist /fi \"PID eq {Environment.ProcessId}\" | find \"{Environment.ProcessId}\" >nul && goto wait\r\n" +
+                $"xcopy /y /e /q \"{fresh}\\*\" \"{target}\\\" >nul\r\n" +
+                $"start \"\" \"{Environment.ProcessPath}\"\r\n");
+            Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{script}\"") { CreateNoWindow = true, UseShellExecute = false });
+            Close();
+        }
+        catch
+        {
+            button.Enabled = true;
+        }
     }
 
     // 언어에 따라 글자를 채운다. 고른 항목은 그대로 둔다.
@@ -142,7 +185,7 @@ class MainForm : Form
     {
         int place = Math.Max(0, places.SelectedIndex), protocol = Math.Max(0, protocols.SelectedIndex);
         places.Items.Clear();
-        places.Items.AddRange(Core.Places.Select(p => (object)(p.Id switch { "tokyo" => T("Japan", "일본"), "sg" => T("Singapore", "싱가포르"), _ => T("United States", "미국") })).ToArray());
+        places.Items.AddRange(Core.Places.Select(p => (object)(p.Id switch { "tokyo" => T("Japan", "일본"), "sg" => T("Singapore", "싱가포르"), "ie" => T("Ireland", "아일랜드"), _ => T("United States", "미국") })).ToArray());
         protocols.Items.Clear();
         protocols.Items.AddRange(Core.Protocols.Select(p => (object)T(p.En, p.Ko)).ToArray());
         places.SelectedIndex = place;

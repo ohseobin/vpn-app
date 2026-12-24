@@ -1,0 +1,11 @@
+# 서명 키 캐시는 7일 동안 안 쓰면 지워진다. 키가 바뀌면 자동 업데이트 설치가 실패하므로 3일마다 한 번 읽는다.
+name: keep-signing-key
+on:
+  schedule: [{ cron: "17 3 */3 * *" }]
+  workflow_dispatch:
+jobs:
+  keep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache/restore@v4
+        with: { path: ~/.android/debug.keystore, key: debug-keystore-v1, fail-on-cache-miss: true }

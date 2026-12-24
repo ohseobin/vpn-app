@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  id-token: write
 jobs:
   build:
     runs-on: windows-latest
@@ -12,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: "8.0.x" }
-      - run: dotnet publish windows/Bluepine.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o out
+      - run: dotnet publish windows/Bluepine.csproj -c Release -r win-x64 -p:Version=1.0.${{ github.run_number }} --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o out
       - name: Add Xray core and publish
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
@@ -22,3 +23,10 @@ jobs:
           rm -f out/*.pdb
           (cd out && 7z a ../bluepine-windows.zip .)
           gh release create "win-${{ github.run_number }}" bluepine-windows.zip --title "Windows ${{ github.run_number }}" --notes "test build"
+      - name: Send to the download page
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        shell: bash
+        run: |
+          T=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=bluepine-publish" | python -c 'import sys,json;print(json.load(sys.stdin)["value"])')
+          curl -sSf --max-time 600 -X POST -H "Authorization: Bearer $T" -H "Content-Type: application/octet-stream" --data-binary @bluepine-windows.zip https://bluepine-note.duckdns.org:8443/api/publish/windows

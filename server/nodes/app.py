@@ -1,7 +1,7 @@
-import os, json, time, uuid, hmac, base64, hashlib, secrets, sqlite3, subprocess, html, threading
+import os, json, time, uuid, hmac, base64, hashlib, secrets, sqlite3, subprocess, html, threading, tempfile, urllib.request
 from argon2 import PasswordHasher
 from fastapi import FastAPI, Request, Form, HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse
 from pydantic import BaseModel, Field
 
 DB = os.environ.get("VPN_DB", "/var/lib/vpn/vpn.db")
@@ -365,6 +365,99 @@ def expire_loop():
         try: sync_xray()
         except Exception as e: print("sync failed:", e)
         time.sleep(60)
+
+# ---- 다운로드 페이지와 업데이트 배포 ----
+REPO = os.environ.get("RELEASE_REPO", "ohseobin/vpn-app")
+RELEASES = os.environ.get("VPN_RELEASES", os.path.join(os.path.dirname(DB), "releases"))
+PUBLIC = os.environ.get("PUBLIC_URL", "https://get.delistapp.com")
+ISSUER = "https://token.actions.githubusercontent.com"
+FILES = {"apk": ("bluepine.apk", "build-apk", "application/vnd.android.package-archive"),
+         "windows": ("bluepine-windows.zip", "build-windows", "application/zip")}
+
+def github_keys():
+    with urllib.request.urlopen(ISSUER + "/.well-known/jwks", timeout=10) as r:
+        return json.load(r)["keys"]
+
+def b64(s): return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+def github_claims(token, workflow):
+    """GitHub Actions가 서명한 토큰만 받는다. 서버에 비밀번호나 키를 따로 넣을 필요가 없다."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+    try:
+        head, body, sig = token.split(".")
+        h = json.loads(b64(head))
+        key = next(k for k in github_keys() if k["kid"] == h["kid"])
+        pub = rsa.RSAPublicNumbers(int.from_bytes(b64(key["e"]), "big"), int.from_bytes(b64(key["n"]), "big")).public_key()
+        if h["alg"] != "RS256": raise ValueError
+        pub.verify(b64(sig), f"{head}.{body}".encode(), padding.PKCS1v15(), hashes.SHA256())
+        c = json.loads(b64(body))
+        ok = (c["iss"] == ISSUER and c["aud"] == "bluepine-publish" and c["exp"] > time.time()
+              and c["repository"] == REPO and c["ref"] == "refs/heads/main" and c["workflow"] == workflow)
+        if ok: return c
+    except Exception:
+        pass
+    raise HTTPException(401, "Not allowed")
+
+def releases():
+    try:
+        with open(os.path.join(RELEASES, "version.json")) as f: return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+@app.post("/api/publish/{kind}")
+async def publish(kind: str, req: Request):
+    if kind not in FILES: raise HTTPException(404)
+    name, workflow, _ = FILES[kind]
+    claims = github_claims(req.headers.get("authorization", "").removeprefix("Bearer "), workflow)
+    version = int(claims["run_number"])
+    if version < releases().get(kind, {}).get("version", 0): raise HTTPException(409, "Older version")
+    os.makedirs(RELEASES, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=RELEASES)
+    try:
+        digest, size = hashlib.sha256(), 0
+        with os.fdopen(fd, "wb") as f:
+            async for chunk in req.stream():
+                size += len(chunk)
+                if size > 250_000_000: raise HTTPException(413)
+                digest.update(chunk); f.write(chunk)
+        if not size: raise HTTPException(400)
+        os.replace(tmp, os.path.join(RELEASES, name))
+    finally:
+        if os.path.exists(tmp): os.remove(tmp)
+    info = releases()
+    info[kind] = {"version": version, "sha256": digest.hexdigest(), "size": size}
+    with open(os.path.join(RELEASES, "version.json"), "w") as f: json.dump(info, f)
+    return info[kind]
+
+@app.get("/api/version")
+def version():
+    return {k: {**v, "url": f"{PUBLIC}/download/{FILES[k][0]}"} for k, v in releases().items()}
+
+@app.get("/download/{name}")
+def download(name: str):
+    for kind, (file, _, mime) in FILES.items():
+        if name == file and kind in releases():
+            return FileResponse(os.path.join(RELEASES, file), media_type=mime, filename=file)
+    raise HTTPException(404)
+
+@app.get("/get")
+def get_page():
+    info = releases()
+    def button(kind, label):
+        v = info.get(kind)
+        if not v: return f"<p class=sub>{label}: 준비 중 / coming soon</p>"
+        return f"<a class=btn href=/download/{FILES[kind][0]}>{label}<br><small>v{v['version']} · {v['size'] // 1_000_000} MB</small></a>"
+    return HTMLResponse(f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Bluepine VPN</title><style>body{{background:#080E1C;color:#F1F5F9;font:16px/1.7 system-ui,sans-serif;max-width:460px;margin:0 auto;padding:40px 20px;text-align:center;word-break:keep-all}}
+h1{{font-size:34px;margin:0}}.sub{{color:#8B9BB4}}.btn{{display:block;background:#4C8DFF;color:#fff;text-decoration:none;font-weight:700;border-radius:20px;padding:14px;margin-top:14px}}
+section{{background:#121B30;border:1px solid #1F2B45;border-radius:20px;padding:16px;margin-top:20px;text-align:left}}</style>
+<div style=font-size:64px>🌲</div><h1>Bluepine VPN</h1><p class=sub>One button to connect · 버튼 하나로 연결</p>
+{button("apk", "Android")}{button("windows", "Windows")}
+<section><b>설치 / Install</b><br>Android: 설치할 때 "이 출처 허용"을 켜 주세요. Allow installs from this source.<br>
+Windows: 압축을 모두 풀고 Bluepine.exe 실행. Extract all, then run Bluepine.exe.</section>
+<section><b>알아 두세요 / Note</b><br>계정은 운영자가 발급해요. 시험 버전이라 연결되지 않을 수 있어요. VPN을 제한하는 나라가 있으니 현지 법을 먼저 확인해 주세요.<br>
+Accounts are issued by the operator. Test version. Some countries restrict VPN use; check local law first.</section></html>""")
 
 @app.on_event("startup")
 def start():

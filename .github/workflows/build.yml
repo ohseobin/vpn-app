@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  id-token: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -31,3 +32,10 @@ jobs:
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk bluepine.apk
           gh release create "build-${{ github.run_number }}" bluepine.apk --title "APK ${{ github.run_number }}" --notes "test build"
+      - name: Send to the download page
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        shell: bash
+        run: |
+          T=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=bluepine-publish" | python -c 'import sys,json;print(json.load(sys.stdin)["value"])')
+          curl -sSf --max-time 600 -X POST -H "Authorization: Bearer $T" -H "Content-Type: application/octet-stream" --data-binary @bluepine.apk https://bluepine-note.duckdns.org:8443/api/publish/apk

@@ -182,6 +182,7 @@ class MainActivity : Activity() {
         window.navigationBarColor = c(BG)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 2)
         render()
+        Updater.check(this, korean)
     }
 
     override fun onResume() {
