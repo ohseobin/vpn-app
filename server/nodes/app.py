@@ -1,6 +1,6 @@
 import os, re, json, time, uuid, hmac, base64, hashlib, secrets, sqlite3, subprocess, html, threading, tempfile, urllib.request
 from argon2 import PasswordHasher
-from fastapi import FastAPI, Request, Form, HTTPException
+from fastapi import FastAPI, Request, Form, HTTPException, UploadFile, File
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse
 from pydantic import BaseModel, Field
 
@@ -24,6 +24,8 @@ def q(sql, args=()):
 def init():
     q("CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, pw TEXT, uuid TEXT, expires INT, active INT DEFAULT 1, device TEXT, token TEXT, last INT)")
     q("CREATE TABLE IF NOT EXISTS devices(name TEXT, device TEXT, token TEXT, last INT, PRIMARY KEY(name, device))")
+    q("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)")
+    q("CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, depositor TEXT, at INT, hash TEXT UNIQUE, warn TEXT, status TEXT DEFAULT 'pending')")
     q("CREATE TABLE IF NOT EXISTS trials(device TEXT PRIMARY KEY, name TEXT)")
     if "trial" not in [c["name"] for c in q("PRAGMA table_info(users)")]:
         q("ALTER TABLE users ADD COLUMN trial INT DEFAULT 0")
@@ -261,6 +263,107 @@ form{{display:inline}}</style>{body}""")
     r.headers["X-Frame-Options"] = "DENY"
     return r
 
+# ---- 계좌이체 결제: 화면 캡처를 받고, 관리자가 통장을 확인한 뒤 승인한다 ----
+PRICE, PAY_DAYS, MAX_IMAGE = 8000, 30, 5_000_000
+AI_MARKS = [b"c2pa", b"trainedAlgorithmicMedia", b"Midjourney", b"DALL-E", b"Stable Diffusion", b"ChatGPT", b"OpenAI", b"Gemini", b"Firefly", b"sd-metadata", b"parameters\x00"]
+EDIT_MARKS = [b"Photoshop", b"GIMP", b"PicsArt", b"Snapseed", b"Canva", b"Lightroom"]
+
+def receipts(): return os.path.join(os.path.dirname(DB), "receipts")
+
+def setting(key):
+    r = q("SELECT value FROM settings WHERE key=?", (key,))
+    return r[0]["value"] if r else ""
+
+def suspicious(data):
+    """파일에 남은 흔적만 본다. 흔적이 없어도 가짜일 수 있으므로 참고용이다."""
+    low = data.lower(); out = []
+    if any(m.lower() in low for m in AI_MARKS): out.append("AI 생성 흔적")
+    if any(m.lower() in low for m in EDIT_MARKS): out.append("편집 프로그램 흔적")
+    return ", ".join(out)
+
+def pay_page(notice="", status=200):
+    account = setting("payinfo")
+    form = f"""<p>받는 계좌<br><b>{html.escape(account)}</b></p><p>1개월 <b>{PRICE:,}원</b></p>
+<form method=post action=/pay enctype=multipart/form-data><input name=name placeholder="Bluepine ID" required maxlength=32>
+<input name=password type=password placeholder="비밀번호" required maxlength=128><input name=depositor placeholder="입금자 이름" required maxlength=30>
+<p>이체 완료 화면 캡처 (PNG/JPG, 5MB까지)</p><input name=shot type=file accept="image/png,image/jpeg" required><button>보내기</button></form>
+<small>관리자가 입금을 확인하면 30일이 늘어나요. 캡처는 확인 후 삭제해요. 계좌번호는 가리고 올려도 돼요.</small>""" if account else "<p>결제는 준비 중이에요.</p>"
+    return HTMLResponse(f"""<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Bluepine 이용권</title>
+<style>body{{background:#080E1C;color:#F1F5F9;font:16px/1.7 system-ui,sans-serif;max-width:420px;margin:0 auto;padding:30px 20px;text-align:center;word-break:keep-all}}
+input,button{{box-sizing:border-box;width:100%;margin-top:10px;padding:12px;border-radius:12px;border:1px solid #2A3A5C;background:#121B30;color:#fff;font:inherit}}
+button{{background:#4C8DFF;border:0;font-weight:700}}a{{color:#8DB8FF}}small,p{{color:#B7C5E0}}</style>
+<h2>🌲 Bluepine 1개월 이용권</h2>{notice}{form}<p><a href=/get>처음으로</a></p></html>""", status)
+
+@app.get("/pay")
+def pay_get(): return pay_page()
+
+@app.post("/pay")
+def pay(req: Request, name: str = Form("", max_length=32), password: str = Form("", max_length=128), depositor: str = Form("", max_length=30), shot: UploadFile = File(...)):
+    def fail(text): return pay_page(f"<p style=color:#FF8A8A>{text}</p>", 400)
+    if not setting("payinfo"): return fail("결제는 준비 중이에요.")
+    key = (req.headers.get("x-client-ip") or req.client.host, name)
+    throttle(key)
+    rows = q("SELECT * FROM users WHERE name=?", (name,))
+    try:
+        ph.verify(rows[0]["pw"] if rows else DUMMY, password)
+        if not rows: raise ValueError
+    except Exception:
+        fails.setdefault(key, []).append(time.time())
+        return fail("아이디 또는 비밀번호가 틀렸어요.")
+    if not depositor.strip(): return fail("입금자 이름을 적어 주세요.")
+    if q("SELECT 1 FROM payments WHERE name=? AND status='pending'", (name,)): return fail("이미 확인을 기다리는 결제가 있어요.")
+    if q("SELECT count(*) AS n FROM payments WHERE status='pending'")[0]["n"] >= 100: return fail("접수가 밀려 있어요. 잠시 후 다시 해 주세요.")
+    data = shot.file.read(MAX_IMAGE + 1)
+    if len(data) > MAX_IMAGE: return fail("파일이 너무 커요. 5MB까지예요.")
+    if not (data.startswith(b"\x89PNG\r\n\x1a\n") or data.startswith(b"\xff\xd8\xff")): return fail("PNG나 JPG 화면 캡처만 올릴 수 있어요.")
+    digest = hashlib.sha256(data).hexdigest()
+    try:
+        q("INSERT INTO payments(name,depositor,at,hash,warn) VALUES(?,?,?,?,?)", (name, depositor.strip(), int(time.time()), digest, suspicious(data)))
+    except sqlite3.IntegrityError:
+        return fail("이미 사용한 캡처예요.")
+    os.makedirs(receipts(), mode=0o700, exist_ok=True)
+    with open(os.path.join(receipts(), digest), "wb") as f: f.write(data)
+    return pay_page("<p style=color:#5CE0A0>접수했어요! 입금을 확인한 뒤 30일을 늘려 드려요.</p>")
+
+@app.get("/admin/receipt/{pid}")
+def receipt(pid: int, req: Request):
+    if not session(req): raise HTTPException(403)
+    r = q("SELECT hash FROM payments WHERE id=? AND status='pending'", (pid,))
+    if not r: raise HTTPException(404)
+    path = os.path.join(receipts(), r[0]["hash"])
+    with open(path, "rb") as f: png = f.read(4) == b"\x89PNG"
+    return FileResponse(path, media_type="image/png" if png else "image/jpeg", headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+@app.post("/admin/payment")
+def payment(req: Request, csrf: str = Form(...), pid: int = Form(...), action: str = Form(...)):
+    s = checked(req, csrf)
+    r = q("SELECT * FROM payments WHERE id=? AND status='pending'", (pid,))
+    if not r or action not in ("approve", "reject"): return dashboard(s, "<p>이미 처리한 결제입니다.</p>")
+    p = r[0]
+    if action == "approve":
+        if not q("SELECT 1 FROM users WHERE name=?", (p["name"],)): return dashboard(s, "<p>삭제된 계정입니다.</p>")
+        q("UPDATE users SET expires=max(expires,?)+?, trial=0 WHERE name=?", (int(time.time()), PAY_DAYS * 86400, p["name"]))
+    q("UPDATE payments SET status=? WHERE id=?", (action, pid))
+    q("INSERT INTO audit VALUES(?,?,?)", (int(time.time()), "payment-" + action, p["name"]))
+    try: os.remove(os.path.join(receipts(), p["hash"]))
+    except OSError: pass
+    if action == "approve": sync_xray()
+    return dashboard(s, "<p>처리했습니다.</p>")
+
+@app.post("/admin/payinfo")
+def payinfo(req: Request, csrf: str = Form(...), payinfo: str = Form("", max_length=100)):
+    s = checked(req, csrf)
+    q("INSERT OR REPLACE INTO settings VALUES('payinfo',?)", (payinfo.strip(),))
+    return dashboard(s, "<p>받는 계좌 안내를 저장했습니다.</p>")
+
+def admin_payments(tok):
+    out = f"<h3>결제 확인</h3><form method=post action=/admin/payinfo>{tok}<input name=payinfo value='{html.escape(setting('payinfo'))}' placeholder='은행 · 계좌번호 · 예금주' maxlength=100> <button>계좌 안내 저장</button></form>"
+    for p in q("SELECT * FROM payments WHERE status='pending' ORDER BY at"):
+        warn = f"<br><b style=color:red>주의: {p['warn']}</b>" if p["warn"] else ""
+        btn = "".join(f"<form method=post action=/admin/payment onsubmit=\"return confirm('{t}할까요?')\">{tok}<input type=hidden name=pid value={p['id']}><button name=action value={a}>{t}</button></form> " for a, t in [("approve", "승인"), ("reject", "거절")])
+        out += f"<div class=u><b>{html.escape(p['name'])}</b> · 입금자 {html.escape(p['depositor'])} · {PRICE:,}원<br>{time.strftime('%Y-%m-%d %H:%M', time.gmtime(p['at'] + 32400))} · <a href=/admin/receipt/{p['id']} target=_blank>캡처 보기</a>{warn}<br><b>통장에서 입금을 확인한 뒤 승인하세요.</b><br>{btn}</div>"
+    return out
+
 @app.get("/admin")
 def admin(req: Request, msg: str = ""):
     s = session(req)
@@ -271,7 +374,7 @@ def admin(req: Request, msg: str = ""):
 
 def dashboard(s, notice=""):
     tok = f"<input type=hidden name=csrf value={s['csrf']}>"
-    out = f"<h2>계정 관리</h2>{notice}<form method=post action=/admin/create>{tok}<input name=name placeholder='새 ID(영문,숫자)' pattern='[A-Za-z0-9_-]{{3,32}}' required> <select name=days><option value=7>7일<option value=30>30일</select> <input name=password placeholder='비밀번호(비우면 자동)' minlength=8 maxlength=128> <button>계정 만들기</button></form>"
+    out = f"{admin_payments(tok)}<h2>계정 관리</h2>{notice}<form method=post action=/admin/create>{tok}<input name=name placeholder='새 ID(영문,숫자)' pattern='[A-Za-z0-9_-]{{3,32}}' required> <select name=days><option value=7>7일<option value=30>30일</select> <input name=password placeholder='비밀번호(비우면 자동)' minlength=8 maxlength=128> <button>계정 만들기</button></form>"
     for u in q("SELECT * FROM users ORDER BY name"):
         n = html.escape(u["name"])
         state = "정지" if not u["active"] else "만료" if u["expires"] <= time.time() else "사용 중"
@@ -559,7 +662,7 @@ footer{{text-align:center;color:#6F809F;font-size:13px;padding:12px 0 30px}}
 <h2 class=t id=servers>{L("Server locations", "서버 위치")}</h2><div class=grid>{servers}</div>
 <h2 class=t id=price>{L("Pricing", "요금 안내")}</h2><div class=grid>
 <div class=plan><b>{L("Free trial", "무료 체험")}</b><strong>{L("7 days free", "7일 무료")}</strong><p>{L("1 device. All servers. No payment info.", "기기 1대 · 모든 서버 · 결제 정보 없음")}</p><a href=#download>{L("Start now", "지금 시작")}</a></div>
-<div class=plan><b>{L("Paid plan", "유료 이용권")}</b><strong>{L("Coming soon", "준비 중")}</strong><p>{L("Price and payment are not open yet.", "가격과 결제는 아직 열지 않았어요.")}</p></div></div>
+<div class=plan><b>{L("1 month", "1개월 이용권")}</b><strong>{L("KRW 8,000", "8,000원")}</strong><p>{L("Korean bank transfer. Added after we confirm it.", "계좌이체 · 입금 확인 후 30일 연장")}</p><a href=/pay>{L("Pay", "결제하기")}</a></div></div>
 <section><h2>{L("How to install", "설치 방법")}</h2>
 <p class=sub>{L("Android: allow installs from this source when asked. Windows: extract all files, then run Bluepine.exe.", '안드로이드: "이 출처 허용"을 켜 주세요. 윈도우: 압축을 모두 풀고 Bluepine.exe를 실행하세요.')}</p></section>
 <h2 class=t id=faq>{L("Questions", "자주 묻는 질문")}</h2><div class=faq>{faq}</div>
