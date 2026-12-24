@@ -671,7 +671,7 @@ footer{{text-align:center;color:#6F809F;font-size:13px;padding:12px 0 30px}}
 var b=document.getElementById("lang");
 function set(k){{document.body.classList.toggle("kr",k);b.textContent=k?"English":"한국어";document.documentElement.lang=k?"ko":"en";try{{localStorage.lang=k?"ko":"en"}}catch(e){{}}}}
 var saved;try{{saved=localStorage.lang}}catch(e){{}}
-set(saved!=="en");
+set(location.search.indexOf("lang=en")<0&&saved!=="en");
 b.onclick=function(){{set(!document.body.classList.contains("kr"))}};
 </script></html>""", status)
 
