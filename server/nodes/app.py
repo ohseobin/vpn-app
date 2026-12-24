@@ -211,9 +211,11 @@ def login(b: Login, req: Request):
         raise HTTPException(401, "Wrong ID or password.")
     u = rows[0]; usable(u)
     dev = sha(b.device_id)
-    q("UPDATE users SET device=? WHERE name=? AND device IS NULL", (dev, u["name"]))
-    if q("SELECT device FROM users WHERE name=?", (u["name"],))[0]["device"] != dev:
-        raise HTTPException(403, "This account is registered to another device.")
+    # 새 기기에서 로그인하면 이전 기기는 자동 로그아웃. 접속 키(uuid)도 바꿔 이전 기기의 연결을 끊는다.
+    if u["device"] and u["device"] != dev:
+        q("UPDATE users SET uuid=? WHERE name=?", (str(uuid.uuid4()), u["name"]))
+        u = q("SELECT * FROM users WHERE name=?", (u["name"],))[0]
+    q("UPDATE users SET device=? WHERE name=?", (dev, u["name"]))
     token = secrets.token_urlsafe(32)
     q("UPDATE users SET token=?, last=? WHERE name=?", (sha(token), int(time.time()), u["name"]))
     sync_xray()
