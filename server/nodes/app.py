@@ -23,6 +23,10 @@ def q(sql, args=()):
 
 def init():
     q("CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, pw TEXT, uuid TEXT, expires INT, active INT DEFAULT 1, device TEXT, token TEXT, last INT)")
+    q("CREATE TABLE IF NOT EXISTS devices(name TEXT, device TEXT, token TEXT, last INT, PRIMARY KEY(name, device))")
+    if "max_devices" not in [c["name"] for c in q("PRAGMA table_info(users)")]:
+        q("ALTER TABLE users ADD COLUMN max_devices INT DEFAULT 1")
+        q("INSERT OR IGNORE INTO devices SELECT name, device, token, last FROM users WHERE device IS NOT NULL AND token IS NOT NULL")
     q("CREATE TABLE IF NOT EXISTS admin(id INT PRIMARY KEY, pw TEXT, totp TEXT, last_step INT DEFAULT 0)")
     q("CREATE TABLE IF NOT EXISTS sessions(sid TEXT PRIMARY KEY, csrf TEXT, expires INT)")
     q("CREATE TABLE IF NOT EXISTS audit(at INT, action TEXT, name TEXT)")
@@ -211,20 +215,26 @@ def login(b: Login, req: Request):
         raise HTTPException(401, "Wrong ID or password.")
     u = rows[0]; usable(u)
     dev = sha(b.device_id)
-    # 새 기기에서 로그인하면 이전 기기는 자동 로그아웃. 접속 키(uuid)도 바꿔 이전 기기의 연결을 끊는다.
-    if u["device"] and u["device"] != dev:
+    token = secrets.token_urlsafe(32)
+    # 기기 수를 넘으면 가장 오래전에 로그인한 기기부터 자동 로그아웃한다.
+    q("DELETE FROM devices WHERE name=? AND device=?", (u["name"], dev))
+    others = q("SELECT device FROM devices WHERE name=? ORDER BY last DESC, rowid DESC", (u["name"],))
+    limit = u["max_devices"]
+    for old in others[limit - 1:]:
+        q("DELETE FROM devices WHERE name=? AND device=?", (u["name"], old["device"]))
+    # 1대 계정은 접속 키(uuid)도 바꿔 이전 기기를 확실히 끊는다. 여러 대 계정은 남는 기기가 키를 같이 써서 유지한다.
+    if limit == 1 and others:
         q("UPDATE users SET uuid=? WHERE name=?", (str(uuid.uuid4()), u["name"]))
         u = q("SELECT * FROM users WHERE name=?", (u["name"],))[0]
-    q("UPDATE users SET device=? WHERE name=?", (dev, u["name"]))
-    token = secrets.token_urlsafe(32)
-    q("UPDATE users SET token=?, last=? WHERE name=?", (sha(token), int(time.time()), u["name"]))
+    q("INSERT INTO devices VALUES(?,?,?,?)", (u["name"], dev, sha(token), int(time.time())))
+    q("UPDATE users SET device=?, last=? WHERE name=?", (dev, int(time.time()), u["name"]))
     sync_xray()
     return {"token": token, "expires": u["expires"], "uuid": u["uuid"], "server": server_info(), "awg": awg_info(u["name"]), "wg": wg_info(u["name"]), "ssUser": ss_user(u["name"]), "nodes": node_list(u["uuid"])}
 
 @app.get("/api/status")
 def status(req: Request):
     t = req.headers.get("authorization", "").removeprefix("Bearer ")
-    rows = q("SELECT * FROM users WHERE token=?", (sha(t),))
+    rows = q("SELECT users.* FROM users JOIN devices ON devices.name=users.name WHERE devices.token=?", (sha(t),))
     if not rows: raise HTTPException(401, "다시 로그인하세요.")
     usable(rows[0])
     return {"expires": rows[0]["expires"], "server": server_info(), "ssUser": ss_user(rows[0]["name"]), "nodes": node_list(rows[0]["uuid"])}
@@ -259,9 +269,12 @@ def dashboard(s, notice=""):
         state = "정지" if not u["active"] else "만료" if u["expires"] <= time.time() else "사용 중"
         btn = "".join(f"<form method=post action=/admin/do>{tok}<input type=hidden name=name value='{n}'><button name=action value={a}>{t}</button></form> "
             for a, t in [("add7", "+7일"), ("add30", "+30일"), ("toggle", "정지/해제"), ("reset_device", "기기 초기화")])
+        used = q("SELECT count(*) AS n FROM devices WHERE name=?", (u["name"],))[0]["n"]
+        opts = "".join(f"<option value={i}{' selected' if i == u['max_devices'] else ''}>{i}대" for i in range(1, 11))
+        limitf = f"<form method=post action=/admin/do>{tok}<input type=hidden name=name value='{n}'><select name=limit>{opts}</select> <button name=action value=set_limit>기기 수 변경</button></form>"
         dele = f"<form method=post action=/admin/do onsubmit=\"return confirm('삭제할까요?')\">{tok}<input type=hidden name=name value='{n}'><button name=action value=delete>삭제</button></form>"
         pwf = f"<form method=post action=/admin/do>{tok}<input type=hidden name=name value='{n}'><input name=password placeholder='새 비밀번호(비우면 자동)' minlength=8 maxlength=128> <button name=action value=reset_pw>비번 변경</button></form>"
-        out += f"<div class=u><b>{n}</b> · {state}<br>만료 {time.strftime('%Y-%m-%d %H:%M', time.gmtime(u['expires'] + 32400))} · 기기 {'등록됨' if u['device'] else '없음'}<br>{btn}{dele}<br>{pwf}</div>"
+        out += f"<div class=u><b>{n}</b> · {state}<br>만료 {time.strftime('%Y-%m-%d %H:%M', time.gmtime(u['expires'] + 32400))} · 기기 {used}/{u['max_devices']}대<br>{btn}{dele}<br>{limitf}<br>{pwf}</div>"
     out += f"<h3>관리자 비밀번호 변경</h3><form method=post action=/admin/password>{tok}<input type=password name=old placeholder='현재 비밀번호' required> <input type=password name=new placeholder='새 비밀번호(12자 이상)' minlength=12 maxlength=128 required> <button>변경</button></form><br>"
     return page(out + f"<form method=post action=/admin/logout>{tok}<button>로그아웃</button></form>")
 
@@ -300,7 +313,7 @@ def create(req: Request, csrf: str = Form(...), name: str = Form(..., pattern="^
     return show_pw(s, name, pw)
 
 @app.post("/admin/do")
-def do(req: Request, csrf: str = Form(...), name: str = Form(...), action: str = Form(...), password: str = Form("", max_length=128)):
+def do(req: Request, csrf: str = Form(...), name: str = Form(...), action: str = Form(...), password: str = Form("", max_length=128), limit: int = Form(1, ge=1, le=10)):
     s = checked(req, csrf)
     pw = None
     if action in ("add7", "add30"):
@@ -308,13 +321,20 @@ def do(req: Request, csrf: str = Form(...), name: str = Form(...), action: str =
     elif action == "toggle":
         q("UPDATE users SET active=1-active WHERE name=?", (name,))
     elif action == "reset_device":
+        q("DELETE FROM devices WHERE name=?", (name,))
         q("UPDATE users SET device=NULL, token=NULL, uuid=? WHERE name=?", (str(uuid.uuid4()), name))
+    elif action == "set_limit":
+        q("UPDATE users SET max_devices=? WHERE name=?", (limit, name))
+        for old in q("SELECT device FROM devices WHERE name=? ORDER BY last DESC, rowid DESC", (name,))[limit:]:
+            q("DELETE FROM devices WHERE name=? AND device=?", (name, old["device"]))
     elif action == "reset_pw":
         if password and len(password) < 8: return dashboard(s, "<p>비밀번호는 8자 이상이어야 합니다.</p>")
         pw = password or secrets.token_urlsafe(9)
+        q("DELETE FROM devices WHERE name=?", (name,))
         q("UPDATE users SET pw=?, token=NULL, uuid=? WHERE name=?", (ph.hash(pw), str(uuid.uuid4()), name))
     elif action == "delete":
         q("DELETE FROM users WHERE name=?", (name,))
+        q("DELETE FROM devices WHERE name=?", (name,))
     else:
         raise HTTPException(400)
     q("INSERT INTO audit VALUES(?,?,?)", (int(time.time()), action, name))
