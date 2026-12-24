@@ -44,6 +44,7 @@ class MapView(context: Context) : View(context) {
     private fun target() = when (location) {
         "sg" -> 103.8f to 1.35f
         "us" -> 237.4f to 45.5f
+        "ie" -> 353.7f to 53.3f
         "hk" -> 114.2f to 22.3f
         else -> 139.7f to 35.7f
     }

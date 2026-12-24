@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 public static class Core
 {
     public static readonly (string Id, string Name)[] Places =
-        { ("tokyo", "Japan"), ("sg", "Singapore"), ("us", "United States") };
+        { ("tokyo", "Japan"), ("sg", "Singapore"), ("us", "United States"), ("ie", "Ireland") };
 
     public static readonly (string Id, string En, string Ko)[] Protocols =
     {

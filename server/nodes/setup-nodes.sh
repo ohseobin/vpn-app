@@ -1,12 +1,12 @@
 #!/bin/bash
-# 맥에서 실행: 싱가포르·미국 서버를 설치하고 도쿄에 등록한다. 여러 번 실행해도 된다.
+# 맥에서 실행: 싱가포르·미국·아일랜드 서버를 설치하고 도쿄에 등록한다. 여러 번 실행해도 된다.
 set -e
 cd ~/Downloads
 API=https://bluepine-note.duckdns.org:8443
 TOKYO=52.193.167.241
 findkey() { ls LightsailDefaultKey-$1*.pem 2>/dev/null | head -1; }
 TK=$(findkey ap-northeast-1)
-for r in ap-northeast-1 ap-southeast-1 us-west-2; do
+for r in ap-northeast-1 ap-southeast-1 us-west-2 eu-west-1; do
   [ -n "$(findkey $r)" ] || { echo "SSH 키가 없어요: $r (AWS에서 다운로드)"; exit 1; }
   chmod 600 "$(findkey $r)"
 done
@@ -29,4 +29,5 @@ setup() { # ID 이름 IP 리전
 }
 setup sg Singapore 13.212.215.142 ap-southeast-1
 setup us 'United States' 52.38.37.11 us-west-2
+setup ie Ireland 34.243.62.139 eu-west-1
 echo "완료"

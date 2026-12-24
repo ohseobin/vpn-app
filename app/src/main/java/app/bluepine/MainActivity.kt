@@ -70,6 +70,7 @@ class MainActivity : Activity() {
             when (val id = n.getString("id")) {
                 "sg" -> listOf(id, "🇸🇬", "Singapore", "싱가포르")
                 "us" -> listOf(id, "🇺🇸", "United States", "미국")
+                "ie" -> listOf(id, "🇮🇪", "Ireland", "아일랜드")
                 "hk" -> listOf(id, "🇭🇰", "Hong Kong", "홍콩")
                 else -> listOf(id, "🌐", n.getString("name"), n.getString("name"))
             }
