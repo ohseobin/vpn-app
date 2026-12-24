@@ -29,13 +29,13 @@ import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
 
-private const val BG = "#080E1C"
-private const val CARD = "#121B30"
-private const val LINE = "#1F2B45"
-private const val TEXT = "#F1F5F9"
-private const val SUB = "#8B9BB4"
-private const val BLUE = "#4C8DFF"
-private const val GREEN = "#34D399"
+private const val BG = "#F5F8FF"
+private const val CARD = "#FFFFFF"
+private const val LINE = "#E3E9F4"
+private const val TEXT = "#16213A"
+private const val SUB = "#6B7890"
+private const val BLUE = "#2F6BFF"
+private const val GREEN = "#0E9F6E"
 
 class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
@@ -57,6 +57,7 @@ class MainActivity : Activity() {
         }
     }
     private var tab = 0
+    private var advanced = false
     private var awgUp = false
     private var awgMessage: String? = null
     private val protocolId get() = Api.prefs(this).getString("protocol", "auto") ?: "auto"
@@ -146,7 +147,7 @@ class MainActivity : Activity() {
 
     private fun card(title: String, sub: String, right: String = "", color: String = SUB) = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
-        background = shape(CARD, 20)
+        background = shape(CARD, 20, LINE)
         foreground = obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground)).let { a -> a.getDrawable(0).also { a.recycle() } }
         setPadding(dp(20), dp(17), dp(20), dp(17))
         val texts = column()
@@ -179,7 +180,10 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         window.statusBarColor = c(BG)
-        window.navigationBarColor = c(BG)
+        window.navigationBarColor = c(CARD)
+        // 밝은 배경이므로 상태 표시줄 아이콘은 어둡게
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+            (if (Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 2)
         render()
     }
@@ -234,7 +238,7 @@ class MainActivity : Activity() {
             setTextColor(c(SUB))
             isChecked = Api.prefs(context).getBoolean("remember", true)
         }
-        val error = label("", 14f, "#F87171", center = true)
+        val error = label("", 14f, "#D92D43", center = true)
         lateinit var button: Button
         button = wide(tr("Log in", "로그인")) {
             val name = user.text.toString().trim()
@@ -320,7 +324,10 @@ class MainActivity : Activity() {
     }
 
     private fun protocol(body: LinearLayout) {
-        body.put(label(tr("Protocol", "프로토콜"), 18f, TEXT, true), 28)
+        body.put(card(tr("Connection method", "연결 방식"), protocolName, if (advanced) tr("Close", "닫기") else tr("Change ›", "변경 ›"), BLUE).apply {
+            setOnClickListener { advanced = !advanced; render() }
+        }, 28)
+        if (!advanced) return
         listOf(Triple("auto", tr("Best (auto)", "최강 (자동)"), tr("Tests all, uses the fastest", "모두 시험해 가장 빠른 것")),
             Triple("pine", "Pinecone", tr("Our own mode for strict networks", "자체 방식, 강한 차단용")),
             Triple("xhttp", "XHTTP + REALITY", tr("Looks like normal web traffic", "일반 웹처럼 보임")),
@@ -356,7 +363,7 @@ class MainActivity : Activity() {
         body.put(card(date, tr("Expires", "만료일"), tr("$days days left", "${days}일 남음"), GREEN), 12)
         body.put(card(tr("This device", "이 기기"), tr("One device per account", "1계정당 1기기만 사용할 수 있습니다")), 12)
         body.put(card(tr("Version", "버전"), BuildConfig.VERSION_NAME), 12)
-        body.put(wide(tr("Log out", "로그아웃"), "#7F1D1D") {
+        body.put(wide(tr("Log out", "로그아웃"), "#E5484D") {
             AlertDialog.Builder(this).setMessage(tr("Log out?", "로그아웃할까요?"))
                 .setPositiveButton(tr("Log out", "로그아웃")) { _, _ -> stopVpn(); logout() }
                 .setNegativeButton(tr("Cancel", "취소"), null).show()

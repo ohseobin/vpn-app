@@ -66,13 +66,13 @@ class MapView(context: Context) : View(context) {
     override fun onDraw(c: Canvas) {
         val d = resources.displayMetrics.density
         val t = SystemClock.uptimeMillis() / 1000f
-        paint.color = Color.parseColor("#111C30")
+        paint.color = Color.parseColor("#EAF1FF")
         c.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), 20 * d, 20 * d, paint)
         val (lon, lat) = target()
         fit(lon, lat)
         c.save()
         c.clipRect(0, 0, width, height)
-        paint.color = Color.parseColor("#26385A")
+        paint.color = Color.parseColor("#C9D8F5")
         for (p in land) {
             val path = Path()
             path.moveTo(x(p[0]), y(p[1]))
@@ -85,13 +85,13 @@ class MapView(context: Context) : View(context) {
         val ex = x(lon); val ey = y(lat)
         val mx = (sx + ex) / 2; val my = min(sy, ey) - height * 0.28f
         line.strokeWidth = 3 * d
-        line.color = Color.parseColor(if (connected) "#34D399" else "#41557A")
+        line.color = Color.parseColor(if (connected) "#34D399" else "#8FA3C8")
         line.pathEffect = DashPathEffect(floatArrayOf(8 * d, 7 * d), if (connected) -t * 30 * d % (15 * d) else 0f)
         c.drawPath(Path().apply { moveTo(sx, sy); quadTo(mx, my, ex, ey) }, line)
 
-        paint.color = Color.parseColor("#3B82F6"); c.drawCircle(sx, sy, 5 * d, paint)
+        paint.color = Color.parseColor("#2F6BFF"); c.drawCircle(sx, sy, 5 * d, paint)
         paint.color = Color.parseColor(if (connected) "#34D399" else "#8B9BB4"); c.drawCircle(ex, ey, 6 * d, paint)
-        paint.textSize = 12 * d; paint.textAlign = Paint.Align.CENTER; paint.color = Color.parseColor("#F1F5F9")
+        paint.textSize = 12 * d; paint.textAlign = Paint.Align.CENTER; paint.color = Color.parseColor("#16213A")
         c.drawText(city, ex, ey + 22 * d, paint)
 
         // 연결되면 선을 따라 날아가고, 아니면 출발지 옆에서 잔다.
@@ -113,8 +113,10 @@ class MapView(context: Context) : View(context) {
         paint.color = Color.parseColor("#34D399")
         c.drawOval(RectF(cx - 2 * d, cy - 27 * d, cx + 11 * d, cy - 19 * d), paint)
         c.drawRect(cx - d, cy - 22 * d, cx + d, cy - 16 * d, paint)
-        paint.color = Color.parseColor("#60A5FA")
-        c.drawOval(RectF(cx - 16 * d, cy - 18 * d, cx + 16 * d, cy + 16 * d), paint)
+        paint.color = Color.parseColor("#8B5E3C")
+        c.drawOval(RectF(cx - 15 * d, cy - 19 * d, cx + 15 * d, cy + 18 * d), paint)
+        paint.color = Color.parseColor("#F6E3C5")
+        c.drawOval(RectF(cx - 12 * d, cy - 9 * d, cx + 12 * d, cy + 10 * d), paint)
         paint.color = Color.parseColor("#F9A8D4")
         c.drawCircle(cx - 10 * d, cy + 3 * d, 3 * d, paint); c.drawCircle(cx + 10 * d, cy + 3 * d, 3 * d, paint)
         paint.color = Color.parseColor("#0B1220")

@@ -266,7 +266,7 @@ form{{display:inline}}</style>{body}""")
     return r
 
 # ---- 계좌이체 결제: 화면 캡처를 받고, 관리자가 통장을 확인한 뒤 승인한다 ----
-PLANS = {1: ("1개월", 8000, 30), 6: ("6개월", 40000, 180), 12: ("1년", 80000, 365)}  # 개월: (이름, 원, 일)
+PLANS = {1: ("1개월", 8000, 30), 6: ("6개월", 45000, 180), 12: ("1년", 80000, 365)}  # 개월: (이름, 원, 일)
 MAX_IMAGE = 5_000_000
 AI_MARKS = [b"c2pa", b"trainedAlgorithmicMedia", b"Midjourney", b"DALL-E", b"Stable Diffusion", b"ChatGPT", b"OpenAI", b"Gemini", b"Firefly", b"sd-metadata", b"parameters\x00"]
 EDIT_MARKS = [b"Photoshop", b"GIMP", b"PicsArt", b"Snapseed", b"Canva", b"Lightroom"]
@@ -292,9 +292,9 @@ def pay_page(notice="", status=200):
 <p>이체 완료 화면 캡처 (PNG/JPG, 5MB까지)</p><input name=shot type=file accept="image/png,image/jpeg" required><button>보내기</button></form>
 <small>관리자가 입금을 확인하면 이용 기간이 늘어나요. 캡처는 확인 후 삭제해요. 계좌번호는 가리고 올려도 돼요.</small>""" if account else "<p>결제는 준비 중이에요.</p>"
     return HTMLResponse(f"""<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Bluepine 이용권</title>
-<style>body{{background:#080E1C;color:#F1F5F9;font:16px/1.7 system-ui,sans-serif;max-width:420px;margin:0 auto;padding:30px 20px;text-align:center;word-break:keep-all}}
-input,button,select{{box-sizing:border-box;width:100%;margin-top:10px;padding:12px;border-radius:12px;border:1px solid #2A3A5C;background:#121B30;color:#fff;font:inherit}}
-button{{background:#4C8DFF;border:0;font-weight:700}}a{{color:#8DB8FF}}small,p{{color:#B7C5E0}}</style>
+<style>body{{background:#F5F8FF;color:#16213A;font:16px/1.7 system-ui,sans-serif;max-width:440px;margin:0 auto;padding:30px 20px;text-align:center;word-break:keep-all}}
+input,button,select{{box-sizing:border-box;width:100%;margin-top:10px;padding:13px;border-radius:13px;border:1px solid #DCE3F0;background:#fff;color:#16213A;font:inherit}}
+button{{background:#2F6BFF;color:#fff;border:0;font-weight:700}}a{{color:#2F6BFF}}small,p{{color:#6B7890}}p b{{color:#16213A;font-size:19px}}</style>
 <h2>🌲 Bluepine 이용권</h2>{notice}{form}<p><a href=/get>처음으로</a></p></html>""", status)
 
 @app.get("/pay")
@@ -590,6 +590,51 @@ MASCOT = """<div class=pet><span class=ring></span><span class=ring></span><svg 
 <circle cx="51.5" cy="63.5" r="1.3" fill="#fff"/><circle cx="71.5" cy="63.5" r="1.3" fill="#fff"/><circle cx="43" cy="74" r="4" fill="#F4A6A6"/><circle cx="77" cy="74" r="4" fill="#F4A6A6"/>
 <path d="M54 73q6 7 12 0" fill="none" stroke="#22170F" stroke-width="2.5" stroke-linecap="round"/></svg></div>"""
 
+SITE_CSS = """*{box-sizing:border-box;margin:0;padding:0}
+body{background:#fff;color:#16213A;font:16px/1.65 Pretendard,system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;word-break:keep-all}
+html{scroll-behavior:smooth}a{color:inherit;text-decoration:none}ul{list-style:none}u{text-decoration:none;color:#2F6BFF}
+.ko,body.kr .en{display:none}body.kr .ko{display:inline}
+.wrap{max-width:1040px;margin:0 auto;padding-left:20px;padding-right:20px}
+header{position:sticky;top:0;z-index:9;background:#fffffff0;border-bottom:1px solid #EAEFF7}
+.bar{display:flex;align-items:center;gap:14px;height:64px}.logo{font-weight:800;font-size:19px;margin-right:auto;white-space:nowrap}
+nav{display:flex;gap:26px;margin-right:auto;font-weight:600;font-size:15px;color:#4A5874}
+header button{border:0;background:none;color:#6B7890;font:inherit;font-size:14px;cursor:pointer}
+.cta{background:#2F6BFF;color:#fff;border-radius:99px;padding:7px 18px;font-weight:700;font-size:14px;white-space:nowrap}
+.hero{display:grid;grid-template-columns:1.2fr .8fr;gap:30px;align-items:center;padding-top:72px;padding-bottom:72px}
+.tag{background:#EAF1FF;color:#2F6BFF;border-radius:99px;padding:6px 14px;font-weight:700;font-size:14px}
+h1{font-size:clamp(34px,6vw,56px);line-height:1.22;letter-spacing:-.02em;margin:18px 0}.hero p,.lead,.split p{color:#6B7890}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}.acts a{border-radius:14px;padding:14px 26px;font-weight:700}
+.main{background:#2F6BFF;color:#fff}.sec{background:#F1F4FA}
+.phone{justify-self:center;width:250px;padding:34px 14px 30px;border:9px solid #16213A;border-radius:42px;text-align:center;background:linear-gradient(#EAF1FF,#fff);box-shadow:0 30px 60px #2F6BFF2b}
+.phone b,.phone small{display:block}.phone b{font-size:20px}.phone small{color:#6B7890}
+.sw{width:88px;height:44px;border-radius:99px;background:#22C58B;margin:20px auto 0;position:relative}.sw:after{content:"";position:absolute;right:5px;top:5px;width:34px;height:34px;border-radius:50%;background:#fff}
+.pet{position:relative;width:200px;height:180px;margin:0 auto}.pet svg{position:absolute;left:25px;top:15px;width:150px;height:150px}
+.ring{position:absolute;left:15px;top:5px;width:170px;height:170px;border:2px solid #2F6BFF;border-radius:50%;opacity:0;animation:ping 3s ease-out infinite}.ring+.ring{animation-delay:1.5s}
+@keyframes ping{0%{transform:scale(.6);opacity:.5}100%{transform:scale(1.15);opacity:0}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
+section{padding-top:56px;padding-bottom:56px;scroll-margin-top:64px}
+h2{font-size:28px;text-align:center;letter-spacing:-.01em}.lead{text-align:center;margin-top:6px}
+.plans{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:32px}
+.plan{position:relative;display:flex;flex-direction:column;border:1px solid #E3E9F4;border-radius:22px;padding:26px 20px;text-align:center}
+.plan.hot{border:2px solid #2F6BFF;box-shadow:0 16px 36px #2F6BFF24}
+.plan em{position:absolute;top:-12px;left:50%;transform:translateX(-50%);background:#16213A;color:#fff;border-radius:99px;padding:2px 12px;font-style:normal;font-size:12px;white-space:nowrap}
+.plan strong{font-size:30px;margin:10px 0 0}.plan p{color:#6B7890;font-size:14px;margin-bottom:18px}
+.plan a{margin-top:auto;background:#F1F4FA;border-radius:12px;padding:11px;font-weight:700}.plan.hot a{background:#2F6BFF;color:#fff}
+.band{background:#F5F8FF}.split{display:grid;grid-template-columns:1fr 1fr;gap:36px;align-items:start}.band .split{align-items:center}.band h2{text-align:left}
+input,select,form button{width:100%;margin-top:10px;padding:14px 16px;border-radius:13px;border:1px solid #DCE3F0;background:#fff;color:#16213A;font:inherit}
+input:focus,select:focus{outline:2px solid #2F6BFF}form button{background:#2F6BFF;border:0;color:#fff;font-weight:700;cursor:pointer}
+.dls{display:flex;gap:14px;max-width:560px;margin:24px auto 0}.dl{flex:1;border:1px solid #E3E9F4;border-radius:18px;padding:18px;text-align:center}.dl b{display:block;font-size:18px}.dl small{color:#6B7890}.off{opacity:.5}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:28px}.cards>div{background:#F7F9FD;border-radius:22px;padding:26px}.cards i{font-style:normal;font-size:28px}.cards b{display:block;margin-top:8px}.cards p{color:#6B7890;font-size:14px}
+.servers{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:24px}.servers li{display:flex;gap:12px;align-items:center;border:1px solid #E3E9F4;border-radius:16px;padding:14px 16px}.servers i{font-style:normal;font-size:28px}.servers small{display:block;color:#6B7890}
+h3{font-size:20px;padding-bottom:12px;border-bottom:2px solid #16213A}
+.notices li{display:flex;justify-content:space-between;gap:12px;padding:14px 2px;border-bottom:1px solid #EAEFF7}.notices time{color:#97A3BA;font-size:14px}
+details{border-bottom:1px solid #EAEFF7;padding:14px 2px}summary{cursor:pointer;font-weight:600}details p{margin-top:8px}
+.ok,.err{max-width:560px;margin:20px auto 0;padding:14px 18px;border-radius:14px;text-align:center}.ok{background:#E3F8EE;color:#0E6B45}.err{background:#FDECEE;color:#B0243A}
+footer{background:#16213A;color:#AAB6D0;font-size:13px;padding:32px 0}footer b{color:#fff;font-size:15px}
+@media(max-width:820px){nav{display:none}.hero,.split{grid-template-columns:1fr}.hero{text-align:center;padding-top:44px}.acts{justify-content:center}.plans,.servers{grid-template-columns:1fr 1fr}.cards{grid-template-columns:1fr}.band h2,.band p{text-align:center}}
+@media(max-width:420px){.plan{padding:24px 10px}.plan strong{font-size:24px}.bar{gap:10px}}
+"""
+
 def get_page(notice="", status=200):
     info = releases()
     def L(en, ko): return f"<span class=en>{en}</span><span class=ko>{ko}</span>"
@@ -602,75 +647,44 @@ def get_page(notice="", status=200):
         ("⚡", "One button", "버튼 하나", "No settings to learn.", "복잡한 설정이 없어요."),
         ("🔀", "Many routes", "여러 연결 방식", "Tries another method when one fails.", "막히면 다른 방식으로 바꿔 시도해요."),
         ("📱", "Android and Windows", "안드로이드·윈도우", "The app tells you when to update.", "새 버전이 나오면 앱이 알려 줘요.")])
-    servers = "".join(f"<div class=srv><i>{f}</i><b>{L(en, ko)}</b><p>{L(c, d)}</p></div>" for f, en, ko, c, d in [
+    servers = "".join(f"<li><i>{f}</i><div><b>{L(en, ko)}</b><small>{L(c, d)}</small></div></li>" for f, en, ko, c, d in [
         ("🇯🇵", "Japan", "일본", "Tokyo", "도쿄"), ("🇸🇬", "Singapore", "싱가포르", "Singapore", "싱가포르"),
         ("🇺🇸", "USA", "미국", "Oregon", "오리건"), ("🇮🇪", "Ireland", "아일랜드", "Dublin", "더블린")])
+    def plan(en, ko, price_en, price_ko, note_en, note_ko, href, act_en, act_ko, badge="", hot=""):
+        tag = f"<em>{badge}</em>" if badge else ""
+        return f"<div class='plan {hot}'>{tag}<b>{L(en, ko)}</b><strong>{L(price_en, price_ko)}</strong><p>{L(note_en, note_ko)}</p><a href={href}>{L(act_en, act_ko)}</a></div>"
+    plans = (plan("Free trial", "무료 체험", "KRW 0", "0원", "7 days · 1 device", "7일 · 기기 1대", "#signup", "Start", "시작하기")
+        + plan("1 month", "1개월", "KRW 8,000", "8,000원", "KRW 8,000 / month", "월 8,000원", "/pay", "Pay", "결제하기")
+        + plan("6 months", "6개월", "KRW 45,000", "45,000원", "KRW 7,500 / month", "월 7,500원", "/pay", "Pay", "결제하기", L("6% off", "6% 할인"))
+        + plan("1 year", "1년", "KRW 80,000", "80,000원", "About KRW 6,667 / month", "월 약 6,667원", "/pay", "Pay", "결제하기", L("17% off", "17% 할인"), "hot"))
+    notices = "".join(f"<li><span>{L(a, b)}</span><time>{d}</time></li>" for a, b, d in [
+        ("Bluepine is in testing", "블루파인은 시험 운영 중이에요", "2026.12.24"),
+        ("7-day free trial is open", "7일 무료 체험을 시작했어요", "2026.12.24")])
     faq = "".join(f"<details><summary>{L(a, b)}</summary><p>{L(c, d)}</p></details>" for a, b, c, d in [
         ("How many devices can I use?", "기기는 몇 대까지 되나요?", "One. Logging in on a new phone signs out the old one.", "1대예요. 새 폰에서 로그인하면 이전 폰은 로그아웃돼요."),
         ("Does it work in China?", "중국에서 되나요?", "We have not tested it inside China yet, so we cannot promise. Have a backup.", "아직 중국 현지에서 시험하지 못해 장담할 수 없어요. 다른 연락 수단도 준비해 주세요."),
         ("Is there an iPhone app?", "아이폰 앱이 있나요?", "Not yet. Android and Windows only.", "아직 없어요. 안드로이드와 윈도우만 있어요."),
         ("The install is blocked on my phone.", "폰에서 설치가 막혀요.", "Android may warn about apps from outside the Play Store. Check the message before you choose to continue.", "플레이 스토어 밖의 앱은 안드로이드가 경고할 수 있어요. 안내를 확인한 뒤 진행해 주세요.")])
     return HTMLResponse(f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Bluepine VPN</title><style>
-*{{box-sizing:border-box;margin:0;padding:0}}
-body{{background:radial-gradient(900px 500px at 50% -100px,#1B3A78 0,#080E1C 70%) no-repeat #080E1C;color:#F1F5F9;font:16px/1.65 system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;word-break:keep-all}}
-main{{max-width:880px;margin:0 auto;padding:20px}}
-.ko,body.kr .en{{display:none}}body.kr .ko{{display:inline}}
-nav{{display:flex;justify-content:space-between;align-items:center;font-weight:700}}
-nav button{{background:none;border:1px solid #2A3A5C;color:#B7C5E0;border-radius:99px;padding:5px 14px;cursor:pointer;font:inherit;font-size:14px}}
-header{{text-align:center;padding:44px 0 28px}}
-.pet{{position:relative;width:220px;height:200px;margin:0 auto}}
-.pet svg{{position:absolute;left:35px;top:20px;width:150px;height:150px;animation:bob 3s ease-in-out infinite;filter:drop-shadow(0 12px 30px #4C8DFF66)}}
-.ring{{position:absolute;left:20px;top:8px;width:180px;height:180px;border:2px solid #4C8DFF;border-radius:50%;opacity:0;animation:ping 3s ease-out infinite}}
-.ring+.ring{{animation-delay:1.5s}}
-@keyframes bob{{50%{{transform:translateY(-10px)}}}}
-@keyframes ping{{0%{{transform:scale(.6);opacity:.7}}100%{{transform:scale(1.25);opacity:0}}}}
-h1{{background:linear-gradient(90deg,#8DB8FF,#5CE0C0,#C9A6FF);-webkit-background-clip:text;background-clip:text;color:transparent}}
-.grid>div{{transition:transform .2s,border-color .2s}}.grid>div:hover{{transform:translateY(-4px);border-color:#4C8DFF}}
-@media(prefers-reduced-motion:reduce){{*{{animation:none!important;transition:none!important}}}}
-h1{{font-size:clamp(30px,7vw,48px);line-height:1.2;margin:10px 0}}
-.sub{{color:#93A4C3}}
-.places{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:18px}}
-.places>span{{background:#121B30;border:1px solid #243352;border-radius:99px;padding:5px 14px;font-size:14px}}
-.grid{{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));margin-top:14px}}
-.grid>div,section{{background:#121B30cc;border:1px solid #243352;border-radius:22px;padding:20px}}
-.grid i{{font-style:normal;font-size:28px}}.grid b{{display:block;margin-top:6px}}.grid p{{color:#93A4C3;font-size:14px}}
-section{{max-width:460px;margin:22px auto;text-align:center}}
-h2{{font-size:21px;margin-bottom:4px}}
-input{{width:100%;margin-top:10px;padding:13px 14px;border-radius:13px;border:1px solid #2A3A5C;background:#080E1C;color:#fff;font:inherit}}
-input:focus{{outline:2px solid #4C8DFF}}
-.go{{width:100%;margin-top:14px;border:0;border-radius:15px;padding:15px;background:linear-gradient(90deg,#4C8DFF,#35C9B0);color:#fff;font:700 17px system-ui,sans-serif;cursor:pointer}}
-.dls{{display:flex;gap:12px;margin-top:14px}}
-.dl{{flex:1;display:block;border:1px solid #4C8DFF;border-radius:15px;padding:12px;color:#fff;text-decoration:none}}
-.dl small{{display:block;color:#93A4C3}}.off{{opacity:.5}}
-.ok,.err{{max-width:460px;margin:18px auto;padding:14px;border-radius:14px;text-align:center}}
-.ok{{background:#123A2C;color:#8CF0C0}}.err{{background:#3A1820;color:#FFA5A5}}
-.menu{{display:flex;gap:16px;font-weight:500;font-size:14px}}.menu a{{color:#B7C5E0;text-decoration:none}}
-@media(max-width:560px){{.menu{{display:none}}}}
-html{{scroll-behavior:smooth}}.t{{text-align:center;margin:40px 0 0}}
-.srv{{text-align:center}}.plan{{text-align:center}}.plan strong{{display:block;font-size:28px;margin:8px 0}}.plan a{{display:inline-block;margin-top:12px;background:#4C8DFF;color:#fff;text-decoration:none;border-radius:99px;padding:8px 22px}}
-.faq{{max-width:600px;margin:14px auto}}details{{background:#121B30;border:1px solid #243352;border-radius:16px;padding:14px 18px;margin-top:10px}}summary{{cursor:pointer;font-weight:600}}details p{{color:#93A4C3;margin-top:8px}}
-footer{{text-align:center;color:#6F809F;font-size:13px;padding:12px 0 30px}}
-</style>
-<main><nav><span>🌲 Bluepine VPN</span><div class=menu><a href=#download>{L("Download", "다운로드")}</a><a href=#servers>{L("Servers", "서버")}</a><a href=#price>{L("Pricing", "요금")}</a><a href=#faq>FAQ</a></div><button id=lang type=button>한국어</button></nav>
-<header>{MASCOT}<h1>{L("One tap. You're connected.", "버튼 하나로 연결")}</h1>
-<p class=sub>{L("A simple VPN for Android and Windows.", "안드로이드와 윈도우에서 쓰는 간단한 VPN")}</p><div class=places>{places}</div>
-<p class=sub style=margin-top:16px>{L("Built for travelers and students heading to restricted networks. Not yet tested inside China.", "중국 여행·유학처럼 막힌 환경을 목표로 만들고 있어요. 아직 중국 현지 테스트 전이에요.")}</p></header>
-{notice}
-<section id=download><h2>{L("Try it free for 7 days", "7일 무료 체험")}</h2><p class=sub>{L("1 device. No payment info.", "기기 1대 · 결제 정보 없음")}</p>
+<title>Bluepine VPN</title><style>{SITE_CSS}</style>
+<header><div class="wrap bar"><a class=logo href=#top>🌲 Bluepine</a><nav><a href=#download>{L("Download", "다운로드")}</a><a href=#price>{L("Pricing", "요금")}</a><a href=/pay>{L("Payment", "결제")}</a><a href=#help>{L("Support", "고객센터")}</a></nav><button id=lang type=button>English</button><a class=cta href=#signup>{L("Sign up", "회원가입")}</a></div></header>
+<main id=top>{notice}
+<section class="wrap hero"><div><span class=tag>{L("7 days free", "7일 무료 체험")}</span><h1>{L("Connect with<br><u>one button</u>", "버튼 하나로<br><u>간편하게 연결</u>")}</h1>
+<p>{L("A simple VPN for Android and Windows. No auto-billing.", "안드로이드와 윈도우에서 쓰는 VPN. 자동 결제가 없어요.")}</p>
+<div class=acts><a class=main href=#signup>{L("Start free", "무료로 시작하기")}</a><a class=sec href=#download>{L("Get the app", "앱 받기")}</a></div></div>
+<div class=phone aria-hidden=true>{MASCOT}<b>{L("Connected", "연결됨")}</b><small>🇯🇵 {L("Japan · Tokyo", "일본 · 도쿄")}</small><div class=sw></div></div></section>
+<section class=wrap id=price><h2>{L("Choose a plan", "이용권 선택")}</h2><p class=lead>{L("Pay by Korean bank transfer. Time is added after we confirm it.", "계좌이체로 결제하면 입금 확인 후 기간이 늘어나요.")}</p><div class=plans>{plans}</div></section>
+<section class=band id=signup><div class="wrap split"><div><h2>{L("Try it free for 7 days", "7일 무료로 써 보세요")}</h2><p>{L("Make an ID, download the app, and log in. No payment info needed.", "아이디를 만들고 앱을 받아 로그인하면 끝이에요. 결제 정보는 필요 없어요.")}</p></div>
 <form method=post action=/signup><input name=name aria-label=ID placeholder="ID (3-20, A-Z 0-9)" pattern="[A-Za-z0-9_-]{{3,20}}" autocomplete=username required>
 <input name=password type=password aria-label=Password placeholder="Password (8+)" minlength=8 maxlength=128 autocomplete=new-password required>
-<button class=go>{L("Start free", "무료로 시작")}</button></form>
+<button>{L("Create account", "계정 만들기")}</button></form></div></section>
+<section class=wrap id=download><h2>{L("Download", "다운로드")}</h2><p class=lead>{L("Android: allow installs from this source when asked. Windows: extract all files, then run Bluepine.exe.", '안드로이드는 "이 출처 허용"을 켜 주세요. 윈도우는 압축을 모두 풀고 Bluepine.exe를 실행하세요.')}</p>
 <div class=dls>{button("apk", "Android")}{button("windows", "Windows")}</div></section>
-<h2 class=t>{L("Why Bluepine", "블루파인의 특징")}</h2><div class=grid>{cards}</div>
-<h2 class=t id=servers>{L("Server locations", "서버 위치")}</h2><div class=grid>{servers}</div>
-<h2 class=t id=price>{L("Pricing", "요금 안내")}</h2><div class=grid>
-<div class=plan><b>{L("Free trial", "무료 체험")}</b><strong>{L("7 days free", "7일 무료")}</strong><p>{L("1 device. All servers. No payment info.", "기기 1대 · 모든 서버 · 결제 정보 없음")}</p><a href=#download>{L("Start now", "지금 시작")}</a></div>
-<div class=plan><b>{L("1 month", "1개월 이용권")}</b><strong>{L("KRW 8,000", "8,000원")}</strong><p>{L("Korean bank transfer. Added after we confirm it.", "계좌이체 · 입금 확인 후 연장")}</p><a href=/pay>{L("Pay", "결제하기")}</a></div><div class=plan><b>{L("6 months", "6개월 이용권")}</b><strong>{L("KRW 40,000", "40,000원")}</strong><p>{L("Korean bank transfer. Added after we confirm it.", "계좌이체 · 입금 확인 후 연장")}</p><a href=/pay>{L("Pay", "결제하기")}</a></div><div class=plan><b>{L("1 year", "1년 이용권")}</b><strong>{L("KRW 80,000", "80,000원")}</strong><p>{L("Korean bank transfer. Added after we confirm it.", "계좌이체 · 입금 확인 후 연장")}</p><a href=/pay>{L("Pay", "결제하기")}</a></div></div>
-<section><h2>{L("How to install", "설치 방법")}</h2>
-<p class=sub>{L("Android: allow installs from this source when asked. Windows: extract all files, then run Bluepine.exe.", '안드로이드: "이 출처 허용"을 켜 주세요. 윈도우: 압축을 모두 풀고 Bluepine.exe를 실행하세요.')}</p></section>
-<h2 class=t id=faq>{L("Questions", "자주 묻는 질문")}</h2><div class=faq>{faq}</div>
-<footer>{L("Test version, may not connect on every network. Some countries restrict VPN use; check local law first.", "시험 버전이라 연결되지 않을 수 있어요. VPN을 제한하는 나라가 있으니 현지 법을 먼저 확인해 주세요.")}</footer></main>
+<section class=wrap><h2>{L("Why Bluepine", "블루파인의 특징")}</h2><div class=cards>{cards}</div>
+<h2 style=margin-top:56px>{L("Server locations", "서버 위치")}</h2><ul class=servers>{servers}</ul></section>
+<section class="wrap split" id=help><div><h3>{L("Notices", "공지사항")}</h3><ul class=notices>{notices}</ul></div><div><h3>{L("Questions", "자주 묻는 질문")}</h3>{faq}</div></section>
+</main>
+<footer><div class=wrap><b>🌲 Bluepine VPN</b><p>{L("Test version, may not connect on every network. Some countries restrict VPN use; check local law first.", "시험 버전이라 연결되지 않을 수 있어요. VPN을 제한하는 나라가 있으니 현지 법을 먼저 확인해 주세요.")}</p></div></footer>
 <script>
 var b=document.getElementById("lang");
 function set(k){{document.body.classList.toggle("kr",k);b.textContent=k?"English":"한국어";document.documentElement.lang=k?"ko":"en";try{{localStorage.lang=k?"ko":"en"}}catch(e){{}}}}

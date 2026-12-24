@@ -21,7 +21,7 @@ class PowerButton(context: Context) : View(context) {
         val cx = width / 2f
         val cy = height / 2f
         val r = minOf(cx, cy)
-        val main = Color.parseColor(if (on) "#2DD4A0" else "#4C8DFF")
+        val main = Color.parseColor(if (on) "#22C58B" else "#2F6BFF")
         p.style = Paint.Style.FILL
         p.shader = RadialGradient(cx, cy, r, intArrayOf(main and 0x00FFFFFF or 0x66000000, main and 0x00FFFFFF), floatArrayOf(0.62f, 1f), Shader.TileMode.CLAMP)
         c.drawCircle(cx, cy, r, p)
