@@ -19,11 +19,13 @@ import kotlin.concurrent.thread
 // 새 버전이 있으면 묻고, 받아서 안드로이드 설치 화면을 띄운다. 설치 확인은 사용자가 누른다.
 object Updater {
     private const val DONE = "app.bluepine.INSTALL"
-    private var checked = false
+    private var last = 0L
 
     fun check(a: Activity, korean: Boolean) {
-        if (checked) return
-        checked = true
+        // VPN이 켜져 있으면 앱 프로세스가 계속 살아 있으므로, 화면에 돌아올 때마다(1분 간격) 다시 확인한다.
+        val now = System.currentTimeMillis()
+        if (now - last < 60_000) return
+        last = now
         thread {
             runCatching {
                 val c = URL(BuildConfig.API + "/api/version").openConnection() as HttpURLConnection

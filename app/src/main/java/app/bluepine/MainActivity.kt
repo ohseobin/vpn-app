@@ -182,11 +182,11 @@ class MainActivity : Activity() {
         window.navigationBarColor = c(BG)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 2)
         render()
-        Updater.check(this, korean)
     }
 
     override fun onResume() {
         super.onResume()
+        Updater.check(this, korean)
         val filter = IntentFilter(AWG_STATE)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(awgState, filter, RECEIVER_NOT_EXPORTED) else registerReceiver(awgState, filter)
         startService(Intent(this, AwgService::class.java))
