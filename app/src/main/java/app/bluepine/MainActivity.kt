@@ -191,6 +191,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         Updater.check(this, korean)
+        if (session != null && Breach.due(this)) checkBreach(Breach.email(this)!!, false)
         val filter = IntentFilter(AWG_STATE)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(awgState, filter, RECEIVER_NOT_EXPORTED) else registerReceiver(awgState, filter)
         startService(Intent(this, AwgService::class.java))
@@ -363,6 +364,7 @@ class MainActivity : Activity() {
         body.put(card(date, tr("Expires", "만료일"), tr("$days days left", "${days}일 남음"), GREEN), 12)
         body.put(card(tr("This device", "이 기기"), tr("One device per account", "1계정당 1기기만 사용할 수 있습니다")), 12)
         body.put(card(tr("Version", "버전"), BuildConfig.VERSION_NAME), 12)
+        breachCard(body)
         body.put(wide(tr("Log out", "로그아웃"), "#E5484D") {
             AlertDialog.Builder(this).setMessage(tr("Log out?", "로그아웃할까요?"))
                 .setPositiveButton(tr("Log out", "로그아웃")) { _, _ -> stopVpn(); logout() }
@@ -371,8 +373,62 @@ class MainActivity : Activity() {
         body.put(languageSwitch(), 8)
     }
 
+    private fun breachCard(body: LinearLayout) {
+        val email = Breach.email(this)
+        val found = Breach.found(this)
+        val sub = if (email == null) tr("Check if your email has leaked", "내 이메일이 유출됐는지 확인") else
+            email + " · " + SimpleDateFormat("MM-dd HH:mm", Locale.KOREA).format(Date(Breach.checkedAt(this)))
+        val state = if (email == null) tr("Set up ›", "시작 ›") else if (found.isEmpty()) tr("No leaks found", "유출 없음") else tr("${found.size} leaks", "유출 ${found.size}건")
+        body.put(card(tr("Dark web monitoring", "다크웹 모니터링"), sub, state, if (found.isEmpty()) GREEN else "#D92D43").apply {
+            setOnClickListener { if (email == null) askEmail() else showBreaches() }
+        }, 12)
+    }
+
+    private fun askEmail() {
+        val field = input(tr("Email", "이메일")).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS }
+        AlertDialog.Builder(this).setTitle(tr("Dark web monitoring", "다크웹 모니터링"))
+            .setMessage(tr("Your email is sent to XposedOrNot, an outside service, to search known leaks. We check once a day when you open the app.",
+                "알려진 유출 목록을 찾기 위해 이메일을 외부 서비스 XposedOrNot에 보냅니다. 앱을 열 때 하루 한 번 다시 확인해요."))
+            .setView(field)
+            .setPositiveButton(tr("Check", "확인")) { _, _ ->
+                val email = field.text.toString().trim()
+                if (android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) checkBreach(email, true)
+                else Toast.makeText(this, tr("Check the email address", "이메일 주소를 확인해 주세요"), Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(tr("Cancel", "취소"), null).show()
+    }
+
+    private fun showBreaches() {
+        val found = Breach.found(this)
+        val text = if (found.isEmpty()) tr("Not found in known leaks. This does not guarantee safety.", "알려진 유출 목록에는 없어요. 완전히 안전하다는 뜻은 아니에요.")
+            else tr("Change the password on these sites, and anywhere you reused it:", "아래 서비스와, 같은 비밀번호를 쓴 곳의 비밀번호를 바꾸세요:") + "\n\n" + found.joinToString("\n")
+        AlertDialog.Builder(this).setTitle(tr("Dark web monitoring", "다크웹 모니터링")).setMessage(text)
+            .setPositiveButton(tr("Check again", "다시 확인")) { _, _ -> Breach.email(this)?.let { checkBreach(it, true) } }
+            .setNeutralButton(tr("Turn off", "끄기")) { _, _ -> Breach.clear(this); render() }
+            .setNegativeButton(tr("Close", "닫기"), null).show()
+    }
+
+    /** byUser=false 는 하루 한 번 자동 확인: 새 유출이 있을 때만 알린다. */
+    private fun checkBreach(email: String, byUser: Boolean) {
+        thread {
+            val result = runCatching { Breach.lookup(email) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || session == null) return@runOnUiThread
+                val list = result.getOrNull()
+                if (list == null) {
+                    if (byUser) Toast.makeText(this, tr("Could not check. Try again later.", "확인하지 못했어요. 잠시 뒤에 다시 해 주세요."), Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                val new = Breach.save(this, email, list)
+                render()
+                if (byUser || new.isNotEmpty()) showBreaches()
+            }
+        }
+    }
+
     private fun logout() {
         Api.prefs(this).edit().remove("session").remove("token").apply()
+        Breach.clear(this)
         render()
     }
 
