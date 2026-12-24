@@ -16,7 +16,7 @@ if not os.path.exists(INFO):
     short, path, psk = secrets.token_hex(8), "/" + secrets.token_hex(6), base64.b64encode(secrets.token_bytes(16)).decode()
     key = lambda: base64.b64encode(secrets.token_bytes(16)).decode()
     reality = {"dest": SNI + ":443", "serverNames": [SNI], "privateKey": priv, "shortIds": [short]}
-    cfg = {"log": {"loglevel": "warning"}, "inbounds": [
+    cfg = {"log": {"access": "none", "loglevel": "none"}, "inbounds": [
         {"tag": "reality", "port": 443, "protocol": "vless", "settings": {"clients": [], "decryption": "none"},
          "streamSettings": {"network": "tcp", "security": "reality", "realitySettings": reality}},
         {"tag": "xhttp", "port": 2053, "protocol": "vless", "settings": {"clients": [], "decryption": "none"},
@@ -42,6 +42,9 @@ info = json.load(open(INFO))
 
 # Hysteria2: 도메인이 없으므로 직접 만든 인증서를 쓰고, 앱은 지문(pin)으로 확인한다
 cfg = json.load(open(CONF))
+# 노로그: 접속 기록과 오류 기록을 끈다 (install-node.sh가 뒤에서 xray를 다시 시작한다)
+cfg["log"] = {"access": "none", "loglevel": "none"}
+with open(CONF, "w") as f: json.dump(cfg, f, indent=2)
 if not any(i.get("tag") == "hy2" for i in cfg["inbounds"]):
     crt, keyf = "/usr/local/etc/xray/hy2.crt", "/usr/local/etc/xray/hy2.key"
     run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", keyf,
