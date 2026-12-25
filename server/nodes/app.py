@@ -37,6 +37,21 @@ def init():
     q("CREATE TABLE IF NOT EXISTS admin(id INT PRIMARY KEY, pw TEXT, totp TEXT, last_step INT DEFAULT 0)")
     q("CREATE TABLE IF NOT EXISTS sessions(sid TEXT PRIMARY KEY, csrf TEXT, expires INT)")
     q("CREATE TABLE IF NOT EXISTS audit(at INT, action TEXT, name TEXT)")
+    q("CREATE TABLE IF NOT EXISTS web(sid TEXT PRIMARY KEY, name TEXT, csrf TEXT, expires INT)")
+    q("CREATE TABLE IF NOT EXISTS addons(name TEXT, count INT, until INT)")
+    if "label" not in [c["name"] for c in q("PRAGMA table_info(devices)")]:
+        q("ALTER TABLE devices ADD COLUMN label TEXT DEFAULT ''")
+    if "addon" not in [c["name"] for c in q("PRAGMA table_info(payments)")]:
+        q("ALTER TABLE payments ADD COLUMN addon INT DEFAULT 0")
+
+def device_limit(u):
+    """기본 기기 수에 기간이 남은 기기 추가분을 더한다."""
+    extra = q("SELECT COALESCE(SUM(count),0) AS n FROM addons WHERE name=? AND until>?", (u["name"], int(time.time())))[0]["n"]
+    return min(u["max_devices"] + extra, 10)
+
+def enforce_limit(u):
+    for old in q("SELECT device FROM devices WHERE name=? ORDER BY last DESC, rowid DESC", (u["name"],))[device_limit(u):]:
+        q("DELETE FROM devices WHERE name=? AND device=?", (u["name"], old["device"]))
 
 def sha(s): return hashlib.sha256(s.encode()).hexdigest()
 
@@ -204,6 +219,7 @@ class Login(BaseModel):
     username: str = Field(max_length=32)
     password: str = Field(max_length=128)
     device_id: str = Field(min_length=8, max_length=128)
+    device_name: str = Field("", max_length=60)
 
 def usable(u):
     if not u["active"]: raise HTTPException(403, "Account suspended.")
@@ -231,14 +247,14 @@ def login(b: Login, req: Request):
     # 기기 수를 넘으면 가장 오래전에 로그인한 기기부터 자동 로그아웃한다.
     q("DELETE FROM devices WHERE name=? AND device=?", (u["name"], dev))
     others = q("SELECT device FROM devices WHERE name=? ORDER BY last DESC, rowid DESC", (u["name"],))
-    limit = u["max_devices"]
+    limit = device_limit(u)
     for old in others[limit - 1:]:
         q("DELETE FROM devices WHERE name=? AND device=?", (u["name"], old["device"]))
     # 1대 계정은 접속 키(uuid)도 바꿔 이전 기기를 확실히 끊는다. 여러 대 계정은 남는 기기가 키를 같이 써서 유지한다.
     if limit == 1 and others:
         q("UPDATE users SET uuid=? WHERE name=?", (str(uuid.uuid4()), u["name"]))
         u = q("SELECT * FROM users WHERE name=?", (u["name"],))[0]
-    q("INSERT INTO devices VALUES(?,?,?,?)", (u["name"], dev, sha(token), int(time.time())))
+    q("INSERT INTO devices(name,device,token,last,label) VALUES(?,?,?,?,?)", (u["name"], dev, sha(token), int(time.time()), b.device_name.strip()))
     q("UPDATE users SET device=?, last=? WHERE name=?", (dev, int(time.time()), u["name"]))
     sync_xray()
     return {"token": token, "expires": u["expires"], "uuid": u["uuid"], "server": server_info(), "awg": awg_info(u["name"]), "wg": wg_info(u["name"]), "ssUser": ss_user(u["name"]), "nodes": node_list(u["uuid"])}
@@ -249,6 +265,7 @@ def status(req: Request):
     rows = q("SELECT users.* FROM users JOIN devices ON devices.name=users.name WHERE devices.token=?", (sha(t),))
     if not rows: raise HTTPException(401, "다시 로그인하세요.")
     usable(rows[0])
+    q("UPDATE devices SET last=? WHERE token=?", (int(time.time()), sha(t)))
     return {"expires": rows[0]["expires"], "server": server_info(), "ssUser": ss_user(rows[0]["name"]), "nodes": node_list(rows[0]["uuid"])}
 
 # ---------- 관리자 ----------
@@ -267,6 +284,8 @@ form{{display:inline}}</style>{body}""")
 
 # ---- 계좌이체 결제: 화면 캡처를 받고, 관리자가 통장을 확인한 뒤 승인한다 ----
 PLANS = {1: ("1개월", 8000, 30), 6: ("6개월", 45000, 180), 12: ("1년", 80000, 365)}  # 개월: (이름, 원, 일)
+ADDON = {1: 3000, 6: 16000, 12: 30000}  # 기기 1대 추가 가격 (개월: 원)
+MAX_ADDON = 4
 MAX_IMAGE = 5_000_000
 AI_MARKS = [b"c2pa", b"trainedAlgorithmicMedia", b"Midjourney", b"DALL-E", b"Stable Diffusion", b"ChatGPT", b"OpenAI", b"Gemini", b"Firefly", b"sd-metadata", b"parameters\x00"]
 EDIT_MARKS = [b"Photoshop", b"GIMP", b"PicsArt", b"Snapseed", b"Canva", b"Lightroom"]
@@ -284,10 +303,15 @@ def suspicious(data):
     if any(m.lower() in low for m in EDIT_MARKS): out.append("편집 프로그램 흔적")
     return ", ".join(out)
 
-def pay_page(notice="", status=200):
+def product(months, addon):
+    name, won, _ = PLANS[months]
+    return (f"기기 {addon}대 추가 {name}", ADDON[months] * addon) if addon else (f"{name} 이용권", won)
+
+def pay_page(notice="", status=200, who="", addon=0):
     account = setting("payinfo")
-    plans = "".join(f"<option value={m}>{n} · {won:,}원" for m, (n, won, _) in PLANS.items())
-    form = f"""<p>받는 계좌<br><b>{html.escape(account)}</b></p><form method=post action=/pay enctype=multipart/form-data><select name=months>{plans}</select><input name=name placeholder="Bluepine ID" required maxlength=32>
+    plans = "".join(f"<option value={m}>{n} (이용권 {won:,}원 · 기기 추가 1대당 {ADDON[m]:,}원)" for m, (n, won, _) in PLANS.items())
+    kinds = "".join(f"<option value={i}{' selected' if i == addon else ''}>" + (f"기기 {i}대 추가" if i else "이용권 (기기 1대)") for i in range(MAX_ADDON + 1))
+    form = f"""<p>받는 계좌<br><b>{html.escape(account)}</b></p><form method=post action=/pay enctype=multipart/form-data><select name=addon>{kinds}</select><select name=months>{plans}</select><input name=name placeholder="Bluepine ID" value="{html.escape(who)}" required maxlength=32>
 <input name=password type=password placeholder="비밀번호" required maxlength=128><input name=depositor placeholder="입금자 이름" required maxlength=30>
 <p>이체 완료 화면 캡처 (PNG/JPG, 5MB까지)</p><input name=shot type=file accept="image/png,image/jpeg" required><button>보내기</button></form>
 <small>관리자가 입금을 확인하면 이용 기간이 늘어나요. 캡처는 확인 후 삭제해요. 계좌번호는 가리고 올려도 돼요.</small>""" if account else "<p>결제는 준비 중이에요.</p>"
@@ -295,13 +319,15 @@ def pay_page(notice="", status=200):
 <style>body{{background:#F5F8FF;color:#16213A;font:16px/1.7 system-ui,sans-serif;max-width:440px;margin:0 auto;padding:30px 20px;text-align:center;word-break:keep-all}}
 input,button,select{{box-sizing:border-box;width:100%;margin-top:10px;padding:13px;border-radius:13px;border:1px solid #DCE3F0;background:#fff;color:#16213A;font:inherit}}
 button{{background:#2F6BFF;color:#fff;border:0;font-weight:700}}a{{color:#2F6BFF}}small,p{{color:#6B7890}}p b{{color:#16213A;font-size:19px}}</style>
-<h2>🌲 Bluepine 이용권</h2>{notice}{form}<p><a href=/get>처음으로</a></p></html>""", status)
+<h2>🌲 Bluepine 이용권</h2>{notice}{form}<p><a href=/me>내 계정</a> · <a href=/get>처음으로</a></p></html>""", status)
 
 @app.get("/pay")
-def pay_get(): return pay_page()
+def pay_get(req: Request, addon: int = 0):
+    s = web_session(req)
+    return pay_page(who=s["name"] if s else "", addon=addon)
 
 @app.post("/pay")
-def pay(req: Request, name: str = Form("", max_length=32), password: str = Form("", max_length=128), depositor: str = Form("", max_length=30), months: int = Form(1), shot: UploadFile = File(...)):
+def pay(req: Request, name: str = Form("", max_length=32), password: str = Form("", max_length=128), depositor: str = Form("", max_length=30), months: int = Form(1), addon: int = Form(0), shot: UploadFile = File(...)):
     def fail(text): return pay_page(f"<p style=color:#FF8A8A>{text}</p>", 400)
     if not setting("payinfo"): return fail("결제는 준비 중이에요.")
     key = (req.headers.get("x-client-ip") or req.client.host, name)
@@ -313,7 +339,8 @@ def pay(req: Request, name: str = Form("", max_length=32), password: str = Form(
     except Exception:
         fails.setdefault(key, []).append(time.time())
         return fail("아이디 또는 비밀번호가 틀렸어요.")
-    if months not in PLANS: return fail("이용권을 골라 주세요.")
+    if months not in PLANS or not 0 <= addon <= MAX_ADDON: return fail("이용권을 골라 주세요.")
+    if addon and (rows[0]["trial"] or rows[0]["expires"] <= time.time()): return fail("기기 추가는 유료 이용권을 쓰는 중에만 살 수 있어요.")
     if not depositor.strip(): return fail("입금자 이름을 적어 주세요.")
     if q("SELECT 1 FROM payments WHERE name=? AND status='pending'", (name,)): return fail("이미 확인을 기다리는 결제가 있어요.")
     if q("SELECT count(*) AS n FROM payments WHERE status='pending'")[0]["n"] >= 100: return fail("접수가 밀려 있어요. 잠시 후 다시 해 주세요.")
@@ -322,7 +349,7 @@ def pay(req: Request, name: str = Form("", max_length=32), password: str = Form(
     if not (data.startswith(b"\x89PNG\r\n\x1a\n") or data.startswith(b"\xff\xd8\xff")): return fail("PNG나 JPG 화면 캡처만 올릴 수 있어요.")
     digest = hashlib.sha256(data).hexdigest()
     try:
-        q("INSERT INTO payments(name,depositor,at,hash,warn,months) VALUES(?,?,?,?,?,?)", (name, depositor.strip(), int(time.time()), digest, suspicious(data), months))
+        q("INSERT INTO payments(name,depositor,at,hash,warn,months,addon) VALUES(?,?,?,?,?,?,?)", (name, depositor.strip(), int(time.time()), digest, suspicious(data), months, addon))
     except sqlite3.IntegrityError:
         return fail("이미 사용한 캡처예요.")
     os.makedirs(receipts(), mode=0o700, exist_ok=True)
@@ -346,7 +373,10 @@ def payment(req: Request, csrf: str = Form(...), pid: int = Form(...), action: s
     p = r[0]
     if action == "approve":
         if not q("SELECT 1 FROM users WHERE name=?", (p["name"],)): return dashboard(s, "<p>삭제된 계정입니다.</p>")
-        q("UPDATE users SET expires=max(expires,?)+?, trial=0 WHERE name=?", (int(time.time()), PLANS[p["months"]][2] * 86400, p["name"]))
+        if p["addon"]:
+            q("INSERT INTO addons VALUES(?,?,?)", (p["name"], p["addon"], int(time.time()) + PLANS[p["months"]][2] * 86400))
+        else:
+            q("UPDATE users SET expires=max(expires,?)+?, trial=0 WHERE name=?", (int(time.time()), PLANS[p["months"]][2] * 86400, p["name"]))
     q("UPDATE payments SET status=? WHERE id=?", (action, pid))
     q("INSERT INTO audit VALUES(?,?,?)", (int(time.time()), "payment-" + action, p["name"]))
     try: os.remove(os.path.join(receipts(), p["hash"]))
@@ -365,7 +395,7 @@ def admin_payments(tok):
     for p in q("SELECT * FROM payments WHERE status='pending' ORDER BY at"):
         warn = f"<br><b style=color:red>주의: {p['warn']}</b>" if p["warn"] else ""
         btn = "".join(f"<form method=post action=/admin/payment onsubmit=\"return confirm('{t}할까요?')\">{tok}<input type=hidden name=pid value={p['id']}><button name=action value={a}>{t}</button></form> " for a, t in [("approve", "승인"), ("reject", "거절")])
-        out += f"<div class=u><b>{html.escape(p['name'])}</b> · 입금자 {html.escape(p['depositor'])} · {PLANS[p['months']][0]} {PLANS[p['months']][1]:,}원<br>{time.strftime('%Y-%m-%d %H:%M', time.gmtime(p['at'] + 32400))} · <a href=/admin/receipt/{p['id']} target=_blank>캡처 보기</a>{warn}<br><b>통장에서 입금을 확인한 뒤 승인하세요.</b><br>{btn}</div>"
+        out += f"<div class=u><b>{html.escape(p['name'])}</b> · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'])[0]} {product(p['months'], p['addon'])[1]:,}원<br>{time.strftime('%Y-%m-%d %H:%M', time.gmtime(p['at'] + 32400))} · <a href=/admin/receipt/{p['id']} target=_blank>캡처 보기</a>{warn}<br><b>통장에서 입금을 확인한 뒤 승인하세요.</b><br>{btn}</div>"
     return out
 
 @app.get("/admin")
@@ -389,7 +419,7 @@ def dashboard(s, notice=""):
         limitf = f"<form method=post action=/admin/do>{tok}<input type=hidden name=name value='{n}'><select name=limit>{opts}</select> <button name=action value=set_limit>기기 수 변경</button></form>"
         dele = f"<form method=post action=/admin/do onsubmit=\"return confirm('삭제할까요?')\">{tok}<input type=hidden name=name value='{n}'><button name=action value=delete>삭제</button></form>"
         pwf = f"<form method=post action=/admin/do>{tok}<input type=hidden name=name value='{n}'><input name=password placeholder='새 비밀번호(비우면 자동)' minlength=8 maxlength=128> <button name=action value=reset_pw>비번 변경</button></form>"
-        out += f"<div class=u><b>{n}</b> · {state}<br>만료 {time.strftime('%Y-%m-%d %H:%M', time.gmtime(u['expires'] + 32400))} · 기기 {used}/{u['max_devices']}대<br>{btn}{dele}<br>{limitf}<br>{pwf}</div>"
+        out += f"<div class=u><b>{n}</b> · {state}<br>만료 {time.strftime('%Y-%m-%d %H:%M', time.gmtime(u['expires'] + 32400))} · 기기 {used}/{device_limit(u)}대<br>{btn}{dele}<br>{limitf}<br>{pwf}</div>"
     out += f"<h3>관리자 비밀번호 변경</h3><form method=post action=/admin/password>{tok}<input type=password name=old placeholder='현재 비밀번호' required> <input type=password name=new placeholder='새 비밀번호(12자 이상)' minlength=12 maxlength=128 required> <button>변경</button></form><br>"
     return page(out + f"<form method=post action=/admin/logout>{tok}<button>로그아웃</button></form>")
 
@@ -441,16 +471,18 @@ def do(req: Request, csrf: str = Form(...), name: str = Form(...), action: str =
         q("UPDATE users SET device=NULL, token=NULL, uuid=? WHERE name=?", (str(uuid.uuid4()), name))
     elif action == "set_limit":
         q("UPDATE users SET max_devices=? WHERE name=?", (limit, name))
-        for old in q("SELECT device FROM devices WHERE name=? ORDER BY last DESC, rowid DESC", (name,))[limit:]:
-            q("DELETE FROM devices WHERE name=? AND device=?", (name, old["device"]))
+        for u in q("SELECT * FROM users WHERE name=?", (name,)): enforce_limit(u)
     elif action == "reset_pw":
         if password and len(password) < 8: return dashboard(s, "<p>비밀번호는 8자 이상이어야 합니다.</p>")
         pw = password or secrets.token_urlsafe(9)
         q("DELETE FROM devices WHERE name=?", (name,))
         q("UPDATE users SET pw=?, token=NULL, uuid=? WHERE name=?", (ph.hash(pw), str(uuid.uuid4()), name))
+        q("DELETE FROM web WHERE name=?", (name,))
     elif action == "delete":
         q("DELETE FROM users WHERE name=?", (name,))
         q("DELETE FROM devices WHERE name=?", (name,))
+        q("DELETE FROM addons WHERE name=?", (name,))
+        q("DELETE FROM web WHERE name=?", (name,))
     else:
         raise HTTPException(400)
     q("INSERT INTO audit VALUES(?,?,?)", (int(time.time()), action, name))
@@ -476,9 +508,124 @@ def logout(req: Request, csrf: str = Form(...)):
     q("DELETE FROM sessions WHERE sid=?", (s["sid"],))
     return RedirectResponse("/admin", 303)
 
+# ---- 웹 로그인과 내 계정 ----
+def web_session(req):
+    r = q("SELECT web.* FROM web JOIN users ON users.name=web.name WHERE sid=? AND web.expires>?", (sha(req.cookies.get("uid", "")), int(time.time())))
+    return r[0] if r else None
+
+def account_page(body, status=200):
+    r = HTMLResponse(f"""<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Bluepine 내 계정</title>
+<style>*{{box-sizing:border-box;margin:0;padding:0}}body{{background:#F5F8FF;color:#16213A;font:16px/1.65 system-ui,"Apple SD Gothic Neo",sans-serif;max-width:520px;margin:0 auto;padding:24px 16px;word-break:keep-all}}
+a{{color:#2F6BFF;text-decoration:none}}h1{{font-size:24px;margin:14px 0}}h2{{font-size:17px;margin-bottom:6px}}
+.card{{background:#fff;border:1px solid #E3E9F4;border-radius:18px;padding:18px;margin-top:12px}}.row{{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-top:1px solid #EAEFF7}}
+small{{display:block;color:#6B7890}}input{{width:100%;margin-top:8px;padding:13px;border-radius:12px;border:1px solid #DCE3F0;font:inherit}}
+button,.btn{{display:inline-block;border:0;border-radius:11px;padding:10px 16px;background:#2F6BFF;color:#fff;font:700 15px system-ui,sans-serif;cursor:pointer}}.sub{{background:#F1F4FA;color:#16213A}}.full{{width:100%;margin-top:10px}}
+.big{{font-size:30px;font-weight:800}}.err{{color:#B0243A;margin-top:8px}}.ok{{color:#0E6B45;margin-top:8px}}</style>
+<a href=/get><b>🌲 Bluepine</b></a>{body}</html>""", status)
+    r.headers["Cache-Control"] = "no-store"
+    r.headers["X-Frame-Options"] = "DENY"
+    return r
+
+def login_page(notice="", status=200):
+    return account_page(f"""<h1>로그인</h1><div class=card><form method=post action=/login><input name=name placeholder="아이디" autocomplete=username required maxlength=32>
+<input name=password type=password placeholder="비밀번호" autocomplete=current-password required maxlength=128><button class=full>로그인</button></form>{notice}</div>
+<p style=margin-top:14px>계정이 없나요? <a href=/get#signup>7일 무료로 만들기</a></p>""", status)
+
+def client(req): return req.headers.get("x-client-ip") or req.client.host
+
+def check_password(req, name, password):
+    key = (client(req), name)
+    throttle(key)
+    rows = q("SELECT * FROM users WHERE name=?", (name,))
+    try:
+        ph.verify(rows[0]["pw"] if rows else DUMMY, password)
+        if not rows: raise ValueError
+    except Exception:
+        fails.setdefault(key, []).append(time.time())
+        return None
+    return rows[0]
+
+@app.get("/login")
+def login_form(req: Request):
+    return RedirectResponse("/me", 303) if web_session(req) else login_page()
+
+def web_login(name):
+    sid = secrets.token_urlsafe(32)
+    q("DELETE FROM web WHERE expires<?", (int(time.time()),))
+    q("INSERT INTO web VALUES(?,?,?,?)", (sha(sid), name, secrets.token_urlsafe(24), int(time.time()) + 7 * 86400))
+    r = RedirectResponse("/me", 303)
+    r.set_cookie("uid", sid, httponly=True, secure=True, samesite="lax", max_age=7 * 86400)
+    return r
+
+@app.post("/login")
+def web_login_post(req: Request, name: str = Form("", max_length=32), password: str = Form("", max_length=128)):
+    u = check_password(req, name, password)
+    return web_login(u["name"]) if u else login_page("<p class=err>아이디 또는 비밀번호가 틀렸어요.</p>", 401)
+
+def day(t): return time.strftime("%Y-%m-%d", time.gmtime(t + 32400))
+
+def me_page(s, notice=""):
+    now = int(time.time())
+    u = q("SELECT * FROM users WHERE name=?", (s["name"],))[0]
+    tok = f"<input type=hidden name=csrf value={s['csrf']}>"
+    left = max(0, -(-(u["expires"] - now) // 86400))
+    state = "정지됨" if not u["active"] else "만료됨" if u["expires"] <= now else "무료 체험 중" if u["trial"] else "이용 중"
+    devices = q("SELECT * FROM devices WHERE name=? ORDER BY last DESC", (u["name"],))
+    rows = "".join(f"<div class=row><div><b>{html.escape(d['label'] or '이름 없는 기기')}</b><small>마지막 사용 {time.strftime('%m-%d %H:%M', time.gmtime(d['last'] + 32400))}</small></div><form method=post action=/me/remove>{tok}<input type=hidden name=device value={d['device']}><button class=sub>로그아웃</button></form></div>" for d in devices) or "<p><small>로그인한 기기가 없어요. 앱에서 로그인하면 여기에 보여요.</small></p>"
+    extra = "".join(f"<div class=row><span>기기 {a['count']}대 추가</span><small>{day(a['until'])}까지</small></div>" for a in q("SELECT * FROM addons WHERE name=? AND until>? ORDER BY until", (u["name"], now)))
+    states = {"pending": "확인 중", "approve": "완료", "reject": "거절"}
+    pays = "".join(f"<div class=row><div><b>{product(p['months'], p['addon'])[0]}</b><small>{day(p['at'])} · {product(p['months'], p['addon'])[1]:,}원</small></div><span>{states.get(p['status'], p['status'])}</span></div>" for p in q("SELECT * FROM payments WHERE name=? ORDER BY at DESC LIMIT 10", (u["name"],))) or "<p><small>결제 내역이 없어요.</small></p>"
+    prices = " · ".join(f"{PLANS[m][0]} {won:,}원" for m, won in ADDON.items())
+    add = "<a class='btn full' style=text-align:center href='/pay?addon=1'>기기 추가하기</a>" if not u["trial"] and u["expires"] > now else "<p><small>유료 이용권을 쓰는 중에 살 수 있어요.</small></p>"
+    return account_page(f"""<h1>{html.escape(u['name'])}님</h1>{notice}
+<div class=card><small>{state} · {day(u['expires'])}까지</small><div class=big>{left}일 남음</div><a class='btn full' style=text-align:center href=/pay>이용 기간 연장</a></div>
+<div class=card><h2>로그인한 기기 {len(devices)} / {device_limit(u)}대</h2>{rows}<form method=post action=/me/logout-all>{tok}<button class='sub full'>모든 기기 로그아웃</button></form></div>
+<div class=card><h2>기기 추가</h2><small>1대당 {prices}</small>{extra}{add}</div>
+<div class=card><h2>앱 받기</h2><a href=/download/bluepine.apk>Android</a> · <a href=/download/bluepine-windows.zip>Windows</a></div>
+<div class=card><h2>결제 내역</h2>{pays}</div>
+<div class=card><h2>비밀번호 변경</h2><form method=post action=/me/password>{tok}<input type=password name=old placeholder="현재 비밀번호" required maxlength=128><input type=password name=new placeholder="새 비밀번호 (8자 이상)" required minlength=8 maxlength=128><button class=full>변경</button></form></div>
+<form method=post action=/me/signout>{tok}<button class='sub full'>웹에서 로그아웃</button></form>""")
+
+@app.get("/me")
+def me(req: Request):
+    s = web_session(req)
+    return me_page(s) if s else RedirectResponse("/login", 303)
+
+@app.post("/me/{action}")
+def me_do(action: str, req: Request, csrf: str = Form(""), device: str = Form("", max_length=64), old: str = Form("", max_length=128), new: str = Form("", max_length=128)):
+    s = web_session(req)
+    if not s: return RedirectResponse("/login", 303)
+    if not hmac.compare_digest(s["csrf"].encode(), csrf.encode()): raise HTTPException(403)
+    name = s["name"]
+    if action == "signout":
+        q("DELETE FROM web WHERE sid=?", (s["sid"],))
+        r = RedirectResponse("/login", 303); r.delete_cookie("uid")
+        return r
+    if action == "remove":
+        q("DELETE FROM devices WHERE name=? AND device=?", (name, device))
+        if not q("SELECT 1 FROM devices WHERE name=?", (name,)): q("UPDATE users SET uuid=? WHERE name=?", (str(uuid.uuid4()), name))
+        msg = "기기를 로그아웃했어요."
+    elif action == "logout-all":
+        q("DELETE FROM devices WHERE name=?", (name,))
+        q("UPDATE users SET uuid=? WHERE name=?", (str(uuid.uuid4()), name))
+        msg = "모든 기기를 로그아웃했어요."
+    elif action == "password":
+        if len(new) < 8: return me_page(s, "<p class=err>새 비밀번호는 8자 이상이에요.</p>")
+        if not check_password(req, name, old): return me_page(s, "<p class=err>현재 비밀번호가 틀렸어요.</p>")
+        q("UPDATE users SET pw=?, uuid=? WHERE name=?", (ph.hash(new), str(uuid.uuid4()), name))
+        q("DELETE FROM devices WHERE name=?", (name,))
+        q("DELETE FROM web WHERE name=? AND sid<>?", (name, s["sid"]))
+        msg = "비밀번호를 바꿨어요. 앱에서 다시 로그인해 주세요."
+    else:
+        raise HTTPException(404)
+    sync_xray()
+    return me_page(s, f"<p class=ok>{msg}</p>")
+
 def expire_loop():
     while True:
-        try: sync_xray()
+        try:
+            for u in q("SELECT * FROM users"): enforce_limit(u)
+            sync_xray()
         except Exception as e: print("sync failed:", e)
         time.sleep(60)
 
@@ -661,13 +808,13 @@ def get_page(notice="", status=200):
         ("Bluepine is in testing", "블루파인은 시험 운영 중이에요", "2026.12.24"),
         ("7-day free trial is open", "7일 무료 체험을 시작했어요", "2026.12.24")])
     faq = "".join(f"<details><summary>{L(a, b)}</summary><p>{L(c, d)}</p></details>" for a, b, c, d in [
-        ("How many devices can I use?", "기기는 몇 대까지 되나요?", "One. Logging in on a new phone signs out the old one.", "1대예요. 새 폰에서 로그인하면 이전 폰은 로그아웃돼요."),
+        ("How many devices can I use?", "기기는 몇 대까지 되나요?", "One by default. Paid users can add up to 4 more, KRW 3,000 per device per month.", "기본 1대예요. 유료 이용 중에는 최대 4대까지 추가할 수 있어요 (1대당 월 3,000원)."),
         ("Does it work in China?", "중국에서 되나요?", "We have not tested it inside China yet, so we cannot promise. Have a backup.", "아직 중국 현지에서 시험하지 못해 장담할 수 없어요. 다른 연락 수단도 준비해 주세요."),
         ("Is there an iPhone app?", "아이폰 앱이 있나요?", "Not yet. Android and Windows only.", "아직 없어요. 안드로이드와 윈도우만 있어요."),
         ("The install is blocked on my phone.", "폰에서 설치가 막혀요.", "Android may warn about apps from outside the Play Store. Check the message before you choose to continue.", "플레이 스토어 밖의 앱은 안드로이드가 경고할 수 있어요. 안내를 확인한 뒤 진행해 주세요.")])
     return HTMLResponse(f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Bluepine VPN</title><style>{SITE_CSS}</style>
-<header><div class="wrap bar"><a class=logo href=#top>🌲 Bluepine</a><nav><a href=#download>{L("Download", "다운로드")}</a><a href=#price>{L("Pricing", "요금")}</a><a href=/pay>{L("Payment", "결제")}</a><a href=#help>{L("Support", "고객센터")}</a></nav><button id=lang type=button>English</button><a class=cta href=#signup>{L("Sign up", "회원가입")}</a></div></header>
+<header><div class="wrap bar"><a class=logo href=#top>🌲 Bluepine</a><nav><a href=#download>{L("Download", "다운로드")}</a><a href=#price>{L("Pricing", "요금")}</a><a href=/pay>{L("Payment", "결제")}</a><a href=#help>{L("Support", "고객센터")}</a><a href=/login>{L("My account", "내 계정")}</a></nav><a href=/login style=font-size:14px;font-weight:700;white-space:nowrap>{L("Log in", "로그인")}</a><button id=lang type=button>English</button><a class=cta href=#signup>{L("Sign up", "회원가입")}</a></div></header>
 <main id=top>{notice}
 <section class="wrap hero"><div><span class=tag>{L("7 days free", "7일 무료 체험")}</span><h1>{L("Connect with<br><u>one button</u>", "버튼 하나로<br><u>간편하게 연결</u>")}</h1>
 <p>{L("A simple VPN for Android and Windows. No auto-billing.", "안드로이드와 윈도우에서 쓰는 VPN. 자동 결제가 없어요.")}</p>

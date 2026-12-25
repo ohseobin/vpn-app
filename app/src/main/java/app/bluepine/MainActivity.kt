@@ -243,7 +243,7 @@ class MainActivity : Activity() {
         lateinit var button: Button
         button = wide(tr("Log in", "로그인")) {
             val name = user.text.toString().trim()
-            val req = JSONObject().put("username", name).put("password", pass.text.toString()).put("device_id", Api.deviceId(this))
+            val req = JSONObject().put("username", name).put("password", pass.text.toString()).put("device_id", Api.deviceId(this)).put("device_name", "${Build.MANUFACTURER} ${Build.MODEL}".take(60))
             val keep = remember.isChecked
             val typed = pass.text.toString()
             button.isEnabled = false
@@ -362,7 +362,7 @@ class MainActivity : Activity() {
         body.put(label(tr("Account", "계정"), 24f, TEXT, true))
         body.put(card(Api.prefs(this).getString("account", null) ?: Api.prefs(this).getString("user", "") ?: "", tr("ID", "아이디")), 20)
         body.put(card(date, tr("Expires", "만료일"), tr("$days days left", "${days}일 남음"), GREEN), 12)
-        body.put(card(tr("This device", "이 기기"), tr("One device per account", "1계정당 1기기만 사용할 수 있습니다")), 12)
+        body.put(card(tr("This device", "이 기기"), tr("Manage devices on the website", "기기는 웹사이트 '내 계정'에서 관리해요")), 12)
         body.put(card(tr("Version", "버전"), BuildConfig.VERSION_NAME), 12)
         breachCard(body)
         body.put(wide(tr("Log out", "로그아웃"), "#E5484D") {

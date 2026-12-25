@@ -279,7 +279,7 @@ class MainForm : Form
         try
         {
             var res = await http.PostAsJsonAsync("/api/login",
-                new { username = user.Text.Trim(), password = pass.Text, device_id = DeviceId() });
+                new { username = user.Text.Trim(), password = pass.Text, device_id = DeviceId(), device_name = "Windows PC" });
             var json = JsonNode.Parse(await res.Content.ReadAsStringAsync());
             if (!res.IsSuccessStatusCode) throw new Exception(json?["detail"]?.ToString() ?? "Login failed");
             token = (string)json["token"];
