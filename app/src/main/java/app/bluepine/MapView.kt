@@ -66,13 +66,13 @@ class MapView(context: Context) : View(context) {
     override fun onDraw(c: Canvas) {
         val d = resources.displayMetrics.density
         val t = SystemClock.uptimeMillis() / 1000f
-        paint.color = Color.parseColor("#EAF1FF")
-        c.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), 20 * d, 20 * d, paint)
+        paint.color = Color.parseColor("#E3F4FF")
+        c.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), 28 * d, 28 * d, paint)
         val (lon, lat) = target()
         fit(lon, lat)
         c.save()
         c.clipRect(0, 0, width, height)
-        paint.color = Color.parseColor("#C9D8F5")
+        paint.color = Color.parseColor("#C5EBC9")
         for (p in land) {
             val path = Path()
             path.moveTo(x(p[0]), y(p[1]))
@@ -85,11 +85,11 @@ class MapView(context: Context) : View(context) {
         val ex = x(lon); val ey = y(lat)
         val mx = (sx + ex) / 2; val my = min(sy, ey) - height * 0.28f
         line.strokeWidth = 3 * d
-        line.color = Color.parseColor(if (connected) "#34D399" else "#8FA3C8")
+        line.color = Color.parseColor(if (connected) "#34D399" else "#FFB3C4")
         line.pathEffect = DashPathEffect(floatArrayOf(8 * d, 7 * d), if (connected) -t * 30 * d % (15 * d) else 0f)
         c.drawPath(Path().apply { moveTo(sx, sy); quadTo(mx, my, ex, ey) }, line)
 
-        paint.color = Color.parseColor("#2F6BFF"); c.drawCircle(sx, sy, 5 * d, paint)
+        paint.color = Color.parseColor("#FF7E9D"); c.drawCircle(sx, sy, 5 * d, paint)
         paint.color = Color.parseColor(if (connected) "#34D399" else "#8B9BB4"); c.drawCircle(ex, ey, 6 * d, paint)
         paint.textSize = 12 * d; paint.textAlign = Paint.Align.CENTER; paint.color = Color.parseColor("#16213A")
         c.drawText(city, ex, ey + 22 * d, paint)

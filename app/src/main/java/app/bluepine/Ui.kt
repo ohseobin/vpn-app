@@ -5,36 +5,60 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RadialGradient
 import android.graphics.RectF
-import android.graphics.Shader
 import android.view.View
+import kotlin.math.sin
+import kotlin.math.abs
+import android.os.SystemClock
 
-/** 가운데 큰 전원 버튼. 연결되면 초록 빛이 퍼진다. */
-class PowerButton(context: Context) : View(context) {
+/** 가운데 솔방울 캐릭터가 연결 버튼. 꺼져 있으면 자고, 연결되면 웃으며 통통 뛴다. */
+class MascotButton(context: Context) : View(context) {
     var on = false
         set(v) { field = v; contentDescription = if (v) "Disconnect" else "Connect"; invalidate() }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
+    private fun fill(color: String) { p.style = Paint.Style.FILL; p.color = Color.parseColor(color) }
+    private fun stroke(color: String, width: Float) {
+        p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND; p.strokeWidth = width; p.color = Color.parseColor(color)
+    }
+
     override fun onDraw(c: Canvas) {
-        val cx = width / 2f
-        val cy = height / 2f
-        val r = minOf(cx, cy)
-        val main = Color.parseColor(if (on) "#22C58B" else "#2F6BFF")
-        p.style = Paint.Style.FILL
-        p.shader = RadialGradient(cx, cy, r, intArrayOf(main and 0x00FFFFFF or 0x66000000, main and 0x00FFFFFF), floatArrayOf(0.62f, 1f), Shader.TileMode.CLAMP)
-        c.drawCircle(cx, cy, r, p)
-        p.shader = null
-        p.color = main
-        c.drawCircle(cx, cy, r * 0.68f, p)
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = r * 0.07f
-        p.strokeCap = Paint.Cap.ROUND
-        p.color = Color.WHITE
-        val a = r * 0.25f
-        c.drawArc(RectF(cx - a, cy - a, cx + a, cy + a), -55f, 290f, false, p)
-        c.drawLine(cx, cy - a * 1.35f, cx, cy - a * 0.25f, p)
+        val s = minOf(width, height) / 200f
+        val t = SystemClock.uptimeMillis() / 1000f
+        c.save()
+        c.translate(width / 2f - 100 * s, height / 2f - 100 * s)
+        c.scale(s, s)
+        fill(if (on) "#DDF6EC" else "#FFE8EE"); c.drawCircle(100f, 100f, 96f, p)
+        fill(if (on) "#C4EFDF" else "#FFD9E3"); c.drawCircle(100f, 100f, 76f, p)
+        c.translate(0f, if (on) -abs(sin(t * 4)) * 8f else sin(t * 2) * 2f)
+        fill("#3FCB98") // 새싹
+        c.drawPath(Path().apply { moveTo(100f, 44f); quadTo(106f, 18f, 134f, 22f); quadTo(128f, 46f, 100f, 44f) }, p)
+        fill("#A8744F"); c.drawOval(RectF(48f, 40f, 152f, 176f), p) // 몸
+        stroke("#8C5C3B", 4f)
+        for (x in listOf(62f, 87f, 112f)) c.drawArc(RectF(x, 50f, x + 26f, 72f), 20f, 140f, false, p)
+        for (x in listOf(70f, 100f)) c.drawArc(RectF(x, 142f, x + 30f, 162f), 20f, 140f, false, p)
+        fill("#FFEBD2"); c.drawOval(RectF(58f, 74f, 142f, 144f), p) // 얼굴
+        fill("#FFA9BC"); c.drawOval(RectF(63f, 108f, 81f, 119f), p); c.drawOval(RectF(119f, 108f, 137f, 119f), p)
+        if (on) {
+            fill("#3A2418"); c.drawCircle(83f, 101f, 7f, p); c.drawCircle(117f, 101f, 7f, p)
+            fill("#FFFFFF"); c.drawCircle(85.5f, 98.5f, 2.6f, p); c.drawCircle(119.5f, 98.5f, 2.6f, p)
+            fill("#C4566A"); c.drawArc(RectF(89f, 103f, 111f, 128f), 0f, 180f, true, p)
+        } else {
+            stroke("#3A2418", 3.5f)
+            c.drawArc(RectF(75f, 92f, 91f, 106f), 20f, 140f, false, p); c.drawArc(RectF(109f, 92f, 125f, 106f), 20f, 140f, false, p)
+            c.drawArc(RectF(93f, 110f, 107f, 120f), 20f, 140f, false, p)
+        }
+        stroke("#8C5C3B", 8f) // 손
+        if (on) { c.drawLine(52f, 112f, 36f, 92f, p); c.drawLine(148f, 112f, 164f, 92f, p) }
+        else { c.drawLine(54f, 122f, 44f, 134f, p); c.drawLine(146f, 122f, 156f, 134f, p) }
+        fill(if (on) "#FF7E9D" else "#B79B90")
+        p.textAlign = Paint.Align.CENTER; p.isFakeBoldText = true
+        if (on) { p.textSize = 22f; c.drawText("♥", 40f, 60f, p); c.drawText("♥", 164f, 140f, p) }
+        else { p.textSize = 18f; c.drawText("z", 148f, 58f, p); p.textSize = 24f; c.drawText("Z", 164f, 40f, p) }
+        p.isFakeBoldText = false
+        c.restore()
+        postInvalidateDelayed(if (on) 33 else 100)
     }
 }
 

@@ -29,13 +29,13 @@ import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
 
-private const val BG = "#F5F8FF"
+private const val BG = "#FFF7F0"
 private const val CARD = "#FFFFFF"
-private const val LINE = "#E3E9F4"
-private const val TEXT = "#16213A"
-private const val SUB = "#6B7890"
-private const val BLUE = "#2F6BFF"
-private const val GREEN = "#0E9F6E"
+private const val LINE = "#F6E1D8"
+private const val TEXT = "#4A3228"
+private const val SUB = "#A0867A"
+private const val BLUE = "#FF7E9D"
+private const val GREEN = "#2FB891"
 
 class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
@@ -147,7 +147,7 @@ class MainActivity : Activity() {
 
     private fun card(title: String, sub: String, right: String = "", color: String = SUB) = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
-        background = shape(CARD, 20, LINE)
+        background = shape(CARD, 28, LINE, 2)
         foreground = obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground)).let { a -> a.getDrawable(0).also { a.recycle() } }
         setPadding(dp(20), dp(17), dp(20), dp(17))
         val texts = column()
@@ -173,7 +173,7 @@ class MainActivity : Activity() {
         textSize = 16f
         setTextColor(c(TEXT))
         setHintTextColor(c(SUB))
-        background = shape(CARD, 14, LINE)
+        background = shape(CARD, 26, LINE, 2)
         setPadding(dp(18), dp(16), dp(18), dp(16))
     }
 
@@ -264,7 +264,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        body.put(label("🌲", 56f, center = true), 48)
+        body.put(MascotButton(this).apply { on = true; isClickable = false }, 24, dp(180), dp(180))
         body.put(label("Bluepine", 34f, TEXT, true, true), 8)
         body.put(label(tr("Start a secure connection", "안전한 연결을 시작하세요"), 15f, SUB, center = true), 8)
         body.put(user, 36)
@@ -280,15 +280,15 @@ class MainActivity : Activity() {
     private fun home(body: LinearLayout) {
         val status = label("", 22f, TEXT, true, true)
         val time = label("", 15f, SUB, center = true)
-        val button = PowerButton(this).apply { setOnClickListener { toggle() } }
-        body.put(label("Bluepine", 20f, TEXT, true, true))
+        val button = MascotButton(this).apply { setOnClickListener { toggle() } }
+        body.put(label("🌲 Bluepine 🌸", 20f, TEXT, true, true))
         val map = MapView(this)
         map.location = place[0]
         map.city = if (place[0] == "tokyo") "Tokyo" else place[2]
-        body.put(map, 16, -1, dp(240))
-        body.put(status, 20)
-        body.put(button, 8, dp(176), dp(176))
+        body.put(button, 8, dp(230), dp(230))
+        body.put(status, 4)
         body.put(time, 4)
+        body.put(map, 16, -1, dp(180))
         body.put(card(place[1] + "  " + tr(place[2], place[3]), protocolName, tr("Change ›", "변경 ›")).apply {
             setOnClickListener { tab = 1; render() }
         }, 20)
@@ -300,7 +300,7 @@ class MainActivity : Activity() {
             val key = "$on $busy"
             if (key != shown) {
                 shown = key
-                status.text = if (busy) tr("Checking...", "확인 중...") else if (on) tr("Protected", "보호됨") else tr("Not protected", "보호되지 않음")
+                status.text = if (busy) tr("Waking up…", "일어나는 중… 🥱") else if (on) tr("Safe and sound! 💚", "안전하게 지키는 중! 💚") else tr("Zzz… tap me to wake", "쿨쿨… 눌러서 깨워 주세요")
                 status.setTextColor(c(if (on) GREEN else TEXT))
                 button.on = on
             }
