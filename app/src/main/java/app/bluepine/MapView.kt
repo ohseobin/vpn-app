@@ -13,7 +13,7 @@ import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.sin
 
-/** 캐릭터(솔방울이)가 한국에서 고른 서버까지 선을 이어 준다. */
+/** 캐릭터(구름이)가 한국에서 고른 서버까지 선을 이어 준다. */
 class MapView(context: Context) : View(context) {
     var city = "Tokyo"
     var location = "tokyo"
@@ -97,13 +97,13 @@ class MapView(context: Context) : View(context) {
     }
 
     private fun buddy(c: Canvas, cx: Float, cy: Float, d: Float, awake: Boolean) {
-        paint.color = Color.parseColor("#34D399")
-        c.drawOval(RectF(cx - 2 * d, cy - 27 * d, cx + 11 * d, cy - 19 * d), paint)
-        c.drawRect(cx - d, cy - 22 * d, cx + d, cy - 16 * d, paint)
-        paint.color = Color.parseColor("#8B5E3C")
-        c.drawOval(RectF(cx - 15 * d, cy - 19 * d, cx + 15 * d, cy + 18 * d), paint)
-        paint.color = Color.parseColor("#F6E3C5")
-        c.drawOval(RectF(cx - 12 * d, cy - 9 * d, cx + 12 * d, cy + 10 * d), paint)
+        for ((grow, color) in listOf(2f to "#8CC4EC", 0f to "#FFFFFF")) {
+            paint.color = Color.parseColor(color)
+            c.drawCircle(cx - 9 * d, cy + 2 * d, (11 + grow) * d, paint)
+            c.drawCircle(cx + 1 * d, cy - 5 * d, (13 + grow) * d, paint)
+            c.drawCircle(cx + 11 * d, cy + 3 * d, (10 + grow) * d, paint)
+            c.drawRoundRect(RectF(cx - (12 + grow) * d, cy - grow * d, cx + (13 + grow) * d, cy + (13 + grow) * d), 7 * d, 7 * d, paint)
+        }
         paint.color = Color.parseColor("#F9A8D4")
         c.drawCircle(cx - 10 * d, cy + 3 * d, 3 * d, paint); c.drawCircle(cx + 10 * d, cy + 3 * d, 3 * d, paint)
         paint.color = Color.parseColor("#0B1220")
