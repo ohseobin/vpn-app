@@ -22,24 +22,12 @@ class MapView(context: Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
 
-    // 대략적인 해안선 (경도, 위도). 태평양을 건너 그리려고 서경은 360을 더한다.
-    private val land = listOf(
-        // 아시아
-        floatArrayOf(60f,70f, 100f,76f, 140f,72f, 180f,68f, 178f,63f, 163f,60f, 157f,51f, 155f,59f, 140f,54f, 135f,44f, 131f,43f, 126f,40f, 122f,40f, 118f,39f, 122f,37f, 119f,35f, 122f,31f, 120f,27f, 114f,22f, 108f,21f, 106f,19f, 109f,12f, 105f,9f, 100f,13f, 100f,7f, 104f,1.3f, 100f,3f, 98f,8f, 97f,17f, 91f,22f, 86f,20f, 80f,13f, 77f,8f, 73f,18f, 67f,25f, 60f,25f),
-        floatArrayOf(126f,40f, 129f,42f, 130f,41f, 128f,38.5f, 129.5f,37f, 129f,35f, 126.5f,34.5f, 126.5f,37f, 125f,38f),
-        floatArrayOf(130f,31f, 132f,34f, 135f,34.5f, 137f,35f, 140f,35f, 142f,39f, 141f,41.5f, 140f,40f, 136f,37f, 132f,35.5f, 130f,33.5f),
-        floatArrayOf(140f,42f, 143f,42f, 145.5f,43f, 142f,45.5f),
-        floatArrayOf(121f,25f, 122f,25f, 121f,22f, 120f,23f),
-        floatArrayOf(120f,18f, 122f,18f, 126f,7f, 122f,7f, 120f,14f),
-        floatArrayOf(95f,5.5f, 99f,3.5f, 106f,-3f, 106f,-6f, 101f,-3f),
-        floatArrayOf(109f,1f, 115f,6f, 119f,5f, 116f,-4f, 110f,-3f),
-        floatArrayOf(105f,-6f, 114f,-7f, 114f,-8.5f, 106f,-7.5f),
-        floatArrayOf(131f,-1f, 141f,-3f, 150f,-10f, 138f,-8f),
-        // 호주
-        floatArrayOf(114f,-22f, 131f,-12f, 136f,-12f, 142f,-11f, 153f,-27f, 150f,-37f, 138f,-35f, 115f,-34f),
-        // 북아메리카
-        floatArrayOf(192f,66f, 204f,71f, 232f,70f, 265f,69f, 280f,62f, 300f,60f, 307f,47f, 290f,44f, 284f,35f, 280f,25f, 275f,30f, 263f,29f, 262f,19f, 273f,15f, 280f,9f, 275f,9f, 255f,20f, 250f,31f, 243f,34f, 236f,40f, 235f,48f, 226f,58f, 210f,61f, 195f,56f)
-    )
+    // 육지 점 (경도, 위도). Natural Earth 해안선으로 미리 계산해 둔 값.
+    private val dots: List<Pair<Float, Float>> by lazy {
+        context.assets.open("dots.txt").bufferedReader().readText().split(";").map {
+            val (lon, lat) = it.split(","); lon.toFloat() to lat.toFloat()
+        }
+    }
 
     private fun target() = when (location) {
         "sg" -> 103.8f to 1.35f
@@ -66,19 +54,18 @@ class MapView(context: Context) : View(context) {
     override fun onDraw(c: Canvas) {
         val d = resources.displayMetrics.density
         val t = SystemClock.uptimeMillis() / 1000f
-        paint.color = Color.parseColor("#E3F4FF")
+        paint.color = Color.parseColor("#EAF7FF")
         c.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), 28 * d, 28 * d, paint)
         val (lon, lat) = target()
         fit(lon, lat)
         c.save()
         c.clipRect(0, 0, width, height)
-        paint.color = Color.parseColor("#C5EBC9")
-        for (p in land) {
-            val path = Path()
-            path.moveTo(x(p[0]), y(p[1]))
-            for (i in 2 until p.size step 2) path.lineTo(x(p[i]), y(p[i + 1]))
-            path.close()
-            c.drawPath(path, paint)
+        line.pathEffect = null
+        line.color = Color.parseColor("#9ED9B4")
+        line.strokeWidth = 1.4f * scale * 0.72f // 점 지름
+        for ((lo, la) in dots) {
+            val px = x(lo); val py = y(la)
+            if (px > 4 * d && px < width - 4 * d && py > 4 * d && py < height - 4 * d) c.drawPoint(px, py, line)
         }
 
         val sx = x(127f); val sy = y(37.5f)
