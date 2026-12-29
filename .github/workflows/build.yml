@@ -26,12 +26,22 @@ jobs:
         run: |
           mkdir -p app/libs
           gh release download v26.11.26 -R 2dust/AndroidLibXrayLite -p libv2ray.aar -D app/libs
-      - run: gradle :app:assembleDebug --stacktrace
+      - run: gradle :app:assembleDirectDebug :app:assemblePlayDebug --stacktrace
+      # Play는 네이티브 라이브러리의 16KB 페이지 정렬을 요구한다. 지금은 결과만 알려 준다.
+      - name: Check 16 KB page alignment
+        run: |
+          mkdir /tmp/so && unzip -q app/build/outputs/apk/play/debug/app-play-debug.apk 'lib/arm64-v8a/*' -d /tmp/so
+          for f in /tmp/so/lib/arm64-v8a/*.so; do
+            a=$(readelf -lW "$f" | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ')
+            echo "$(basename "$f"): $a"
+            case "$a" in *0x1000\ *) echo "::warning::$(basename "$f") is not 16 KB aligned";; esac
+          done
       - name: Publish APK to this repository
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk bluepine.apk
-          gh release create "build-${{ github.run_number }}" bluepine.apk --title "APK ${{ github.run_number }}" --notes "test build"
+          cp app/build/outputs/apk/direct/debug/app-direct-debug.apk bluepine.apk
+          cp app/build/outputs/apk/play/debug/app-play-debug.apk bluepine-play-test.apk
+          gh release create "build-${{ github.run_number }}" bluepine.apk bluepine-play-test.apk --title "APK ${{ github.run_number }}" --notes "test build"
       - name: Send to the download page
         if: github.ref == 'refs/heads/main'
         continue-on-error: true

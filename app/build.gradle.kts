@@ -11,6 +11,12 @@ android {
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "API", "\"https://bluepine-note.duckdns.org:8443\"")
     }
+    // direct: 다운로드 페이지에서 받는 APK (자동 업데이트 포함). play: Play 스토어용.
+    flavorDimensions += "dist"
+    productFlavors {
+        create("direct") { dimension = "dist"; buildConfigField("boolean", "PLAY", "false") }
+        create("play") { dimension = "dist"; targetSdk = 36; buildConfigField("boolean", "PLAY", "true") }
+    }
     buildFeatures { buildConfig = true }
     packaging { resources { excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF" } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

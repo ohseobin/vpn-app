@@ -281,6 +281,7 @@ class MainActivity : Activity() {
         body.put(remember, 8)
         body.put(button, 12, -1, dp(56))
         body.put(error, 16)
+        body.put(label(tr("Privacy policy", "개인정보처리방침"), 13f, SUB, center = true).apply { setOnClickListener { openPrivacy() } }, 8)
         body.put(languageSwitch(), 8)
     }
 
@@ -371,9 +372,11 @@ class MainActivity : Activity() {
         body.put(label(tr("Account", "계정"), 24f, TEXT, true))
         body.put(card(Api.prefs(this).getString("account", null) ?: Api.prefs(this).getString("user", "") ?: "", tr("ID", "아이디")), 20)
         body.put(card(date, tr("Expires", "만료일"), tr("$days days left", "${days}일 남음"), GREEN), 12)
-        body.put(card(tr("This device", "이 기기"), tr("Manage devices on the website", "기기는 웹사이트 '내 계정'에서 관리해요")), 12)
+        // Play 버전은 결제가 있는 웹사이트로 안내하지 않는다.
+        if (!BuildConfig.PLAY) body.put(card(tr("This device", "이 기기"), tr("Manage devices on the website", "기기는 웹사이트 '내 계정'에서 관리해요")), 12)
         body.put(card(tr("Version", "버전"), BuildConfig.VERSION_NAME), 12)
         breachCard(body)
+        body.put(card(tr("Privacy policy", "개인정보처리방침"), "", "›").apply { setOnClickListener { openPrivacy() } }, 12)
         body.put(wide(tr("Log out", "로그아웃"), "#E5484D") {
             AlertDialog.Builder(this).setMessage(tr("Log out?", "로그아웃할까요?"))
                 .setPositiveButton(tr("Log out", "로그아웃")) { _, _ -> stopVpn(); logout() }
@@ -446,9 +449,27 @@ class MainActivity : Activity() {
         if (awgUp) startService(Intent(this, AwgService::class.java).setAction("down"))
     }
 
+    private val privacyUrl = "https://get.delistapp.com/privacy"
+
+    private fun openPrivacy() {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(privacyUrl))) }
+    }
+
+    /** Play 정책: VPN을 켜기 전에 앱 안에서 VpnService 사용을 따로 알리고 동의를 받는다. */
+    private fun askVpnConsent() {
+        AlertDialog.Builder(this).setCancelable(false).setTitle(tr("About the VPN connection", "VPN 연결 안내"))
+            .setMessage(tr("Bluepine uses Android's VpnService to create an encrypted tunnel from this device to the server you choose. While connected, your device's internet traffic goes through that server.\n\nWe do not record the sites you visit or the contents of your traffic, and we do not sell it or use it for ads.",
+                "Bluepine은 안드로이드의 VpnService를 사용해 이 기기와 선택한 서버 사이에 암호화된 통로를 만듭니다. 연결된 동안 기기의 인터넷 통신은 그 서버를 거칩니다.\n\n방문한 사이트나 통신 내용은 기록하지 않으며, 판매하거나 광고에 쓰지 않습니다."))
+            .setPositiveButton(tr("Agree", "동의")) { _, _ -> Api.prefs(this).edit().putBoolean("vpnConsent", true).apply(); toggle() }
+            .setNegativeButton(tr("Decline", "동의 안 함"), null)
+            .setNeutralButton(tr("Privacy policy", "개인정보처리방침")) { _, _ -> openPrivacy() }
+            .show()
+    }
+
     private fun toggle() {
         if (connected) return stopVpn()
         if (busy) return
+        if (BuildConfig.PLAY && !Api.prefs(this).getBoolean("vpnConsent", false)) return askVpnConsent()
         busy = true
         val token = Api.prefs(this).getString("token", null)
         thread {

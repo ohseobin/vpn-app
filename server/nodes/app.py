@@ -770,6 +770,21 @@ def signup(req: Request, name: str = Form("", max_length=64), password: str = Fo
     q("INSERT INTO audit VALUES(?,?,?)", (int(now), "signup", name))
     return get_page(f"<p class=ok><b>{html.escape(name)}</b> 계정을 만들었어요! 7일 동안 무료예요. 아래에서 앱을 받아 로그인하세요.<br>Account created. Free for 7 days: download the app below and log in.</p>")
 
+# ---- 개인정보처리방침 (Play 스토어 등록에 필요) ----
+CONTACT = os.environ.get("CONTACT_EMAIL", "")
+
+@app.get("/privacy")
+def privacy():
+    mail = f"<a href=mailto:{html.escape(CONTACT)}>{html.escape(CONTACT)}</a>" if CONTACT else "(연락처 준비 중)"
+    return account_page(f"""<h1>개인정보처리방침</h1>
+<div class=card><h2>모으는 정보</h2><p>아이디, 비밀번호(복원할 수 없게 변환해 저장), 기기 식별값(변환해 저장), 기기 모델명, 마지막 사용 시각, 이용 기간.<br>결제할 때: 입금자 이름, 결제 내역, 이체 화면 캡처, 환불 신청 시 연락처.</p></div>
+<div class=card><h2>VPN 통신</h2><p>VPN 서버의 접속 기록과 오류 기록을 끄고 운영합니다. 방문한 사이트와 통신 내용을 저장하지 않으며, 통신 데이터를 판매하거나 광고에 쓰거나 제3자에게 주지 않습니다.<br>연결에 필요한 접속 정보는 서버 메모리에 잠시 남을 수 있고, 앱·웹 서버에 접속할 때의 IP 주소는 보안과 장애 확인을 위한 서버 기록에 남을 수 있습니다.</p></div>
+<div class=card><h2>외부 서비스</h2><p>서버는 Amazon Web Services를 이용합니다. 앱에서 유출 확인을 켜면 입력한 이메일이 XposedOrNot에 전송됩니다(끄면 전송하지 않습니다). 연결 속도를 시험할 때 Google의 확인 주소에 접속합니다.</p></div>
+<div class=card><h2>보관과 삭제</h2><p>이체 화면 캡처는 승인하거나 거절하면 삭제합니다. 계정을 삭제하면 계정·기기 정보를 지웁니다. 결제 내역, 관리 작업 기록(아이디와 시각), 무료 체험 중복 확인용 기기 식별값은 남습니다.</p></div>
+<div class=card><h2>삭제 요청과 문의</h2><p>{mail}</p></div>
+<div class=card><h2>Summary in English</h2><p>We store your account ID, a password hash, a hashed device identifier, device model, last-use time and payment records. VPN access and error logs are turned off; we do not store the sites you visit or your traffic, and we do not sell or share it. The optional leak check sends your email to XposedOrNot.</p></div>
+<small>시행일 2026-12-29</small>""")
+
 @app.get("/get")
 def get_page_route():
     return get_page()
