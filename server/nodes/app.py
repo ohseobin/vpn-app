@@ -286,7 +286,7 @@ form{{display:inline}}</style>{body}""")
     return r
 
 # ---- 계좌이체 결제: 화면 캡처를 받고, 관리자가 통장을 확인한 뒤 승인한다 ----
-PLANS = {1: ("1개월", 8000, 30), 6: ("6개월", 45000, 180), 12: ("1년", 80000, 365)}  # 개월: (이름, 원, 일)
+PLANS = {1: ("1개월", 8000, 30), 6: ("6개월", 35000, 180), 12: ("1년", 60000, 365)}  # 개월: (이름, 원, 일)
 ADDON = {1: 3000, 6: 16000, 12: 30000}  # 기기 1대 추가 가격 (개월: 원)
 MAX_ADDON = 4
 MAX_IMAGE = 5_000_000
@@ -843,8 +843,8 @@ def get_page(notice="", status=200):
         return f"<div class='plan {hot}'>{tag}<b>{L(en, ko)}</b><strong>{L(price_en, price_ko)}</strong><p>{L(note_en, note_ko)}</p><a href={href}>{L(act_en, act_ko)}</a></div>"
     plans = (plan("Free trial", "무료 체험", "KRW 0", "0원", "7 days · 1 device", "7일 · 기기 1대", "#signup", "Start", "시작하기")
         + plan("1 month", "1개월", "KRW 8,000", "8,000원", "KRW 8,000 / month", "월 8,000원", "/pay", "Pay", "결제하기")
-        + plan("6 months", "6개월", "KRW 45,000", "45,000원", "KRW 7,500 / month", "월 7,500원", "/pay", "Pay", "결제하기", L("6% off", "6% 할인"))
-        + plan("1 year", "1년", "KRW 80,000", "80,000원", "About KRW 6,667 / month", "월 약 6,667원", "/pay", "Pay", "결제하기", L("17% off", "17% 할인"), "hot"))
+        + plan("6 months", "6개월", "KRW 35,000", "35,000원", "About KRW 5,833 / month", "월 약 5,833원", "/pay", "Pay", "결제하기", L("27% off", "27% 할인"))
+        + plan("1 year", "1년", "KRW 60,000", "60,000원", "KRW 5,000 / month", "월 5,000원", "/pay", "Pay", "결제하기", L("37% off", "37% 할인"), "hot"))
     notices = "".join(f"<li><span>{L(a, b)}</span><time>{d}</time></li>" for a, b, d in [
         ("Bluepine is in testing", "블루파인은 시험 운영 중이에요", "2026.12.24"),
         ("7-day free trial is open", "7일 무료 체험을 시작했어요", "2026.12.24")])
