@@ -22,6 +22,12 @@ import kotlin.concurrent.thread
 object Updater {
     private const val DONE = "app.bluepine.INSTALL"
     private var last = 0L
+    private var receiver: BroadcastReceiver? = null
+
+    private fun unregister(app: Context) {
+        receiver?.let { runCatching { app.unregisterReceiver(it) } }
+        receiver = null
+    }
 
     fun check(a: Activity, korean: Boolean) {
         // VPN이 켜져 있으면 앱 프로세스가 계속 살아 있으므로, 화면에 돌아올 때마다(1분 간격) 다시 확인한다.
@@ -93,7 +99,8 @@ object Updater {
                         session.fsync(out)
                     }
                     check(hash.digest().joinToString("") { "%02x".format(it) } == sha256)
-                    val receiver = object : BroadcastReceiver() {
+                    unregister(app)
+                    val r = object : BroadcastReceiver() {
                         override fun onReceive(ctx: Context, i: Intent) {
                             val status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, -1)
                             if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
@@ -101,13 +108,15 @@ object Updater {
                                 @Suppress("DEPRECATION")
                                 val ask = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return failed("no install screen")
                                 runCatching { a.startActivity(ask) }.onFailure { failed(it.message ?: "") }
-                            } else if (status != PackageInstaller.STATUS_SUCCESS) {
-                                failed("[$status] " + (i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""))
+                            } else {
+                                unregister(app)
+                                if (status != PackageInstaller.STATUS_SUCCESS) failed("[$status] " + (i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""))
                             }
                         }
                     }
-                    if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, IntentFilter(DONE), Context.RECEIVER_NOT_EXPORTED)
-                    else app.registerReceiver(receiver, IntentFilter(DONE))
+                    if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(r, IntentFilter(DONE), Context.RECEIVER_NOT_EXPORTED)
+                    else app.registerReceiver(r, IntentFilter(DONE))
+                    receiver = r
                     val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
                     show(if (korean) "설치 화면을 여는 중…" else "Opening installer…")
                     session.commit(PendingIntent.getBroadcast(app, id, Intent(DONE).setPackage(app.packageName), flags).intentSender)
