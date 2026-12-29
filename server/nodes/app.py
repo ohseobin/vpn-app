@@ -871,7 +871,7 @@ def get_page(notice="", status=200):
         ("7-day free trial is open", "7일 무료 체험을 시작했어요", "2026.12.24")])
     faq = "".join(f"<details><summary>{L(a, b)}</summary><p>{L(c, d)}</p></details>" for a, b, c, d in [
         ("How many devices can I use?", "기기는 몇 대까지 되나요?", "One by default. Paid users can add up to 4 more, KRW 3,000 per device per month.", "기본 1대예요. 유료 이용 중에는 최대 4대까지 추가할 수 있어요 (1대당 월 3,000원)."),
-        ("Does it work in China?", "중국에서 되나요?", "We have not tested it inside China yet, so we cannot promise. Have a backup.", "아직 중국 현지에서 시험하지 못해 장담할 수 없어요. 다른 연락 수단도 준비해 주세요."),
+        ("Does it work in China?", "중국에서 되나요?", "It is built to get around blocking like China's, but we have not tested it there yet. Try the free trial first and keep a backup.", "중국 같은 차단을 우회하도록 만들었어요. 다만 현지 시험은 아직이라, 7일 무료 체험으로 먼저 확인하고 다른 연락 수단도 준비해 주세요."),
         ("Is there an iPhone app?", "아이폰 앱이 있나요?", "Not yet. Android and Windows only.", "아직 없어요. 안드로이드와 윈도우만 있어요."),
         ("The install is blocked on my phone.", "폰에서 설치가 막혀요.", "Android may warn about apps from outside the Play Store. Check the message before you choose to continue.", "플레이 스토어 밖의 앱은 안드로이드가 경고할 수 있어요. 안내를 확인한 뒤 진행해 주세요.")])
     return HTMLResponse(f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
