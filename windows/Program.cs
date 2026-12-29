@@ -68,9 +68,9 @@ class MainForm : Form
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Bluepine");
 
     const int Port = 10809;
-    static readonly Color Bg = ColorTranslator.FromHtml("#0B1220"), CardColor = ColorTranslator.FromHtml("#162033"),
-        TextColor = ColorTranslator.FromHtml("#F1F5F9"), Sub = ColorTranslator.FromHtml("#8B9BB4"),
-        Blue = ColorTranslator.FromHtml("#3B82F6"), Green = ColorTranslator.FromHtml("#34D399");
+    static readonly Color Bg = ColorTranslator.FromHtml("#FFF7F0"), CardColor = ColorTranslator.FromHtml("#FFFFFF"),
+        TextColor = ColorTranslator.FromHtml("#4A3228"), Sub = ColorTranslator.FromHtml("#A0867A"),
+        Blue = ColorTranslator.FromHtml("#FF7E9D"), Green = ColorTranslator.FromHtml("#2FB891");
 
     readonly HttpClient http = new(new HttpClientHandler { UseProxy = false })
     { BaseAddress = new Uri("https://bluepine-note.duckdns.org:8443"), Timeout = TimeSpan.FromSeconds(20) };
@@ -87,6 +87,18 @@ class MainForm : Form
     Process xray;
     string token;
     bool korean, busy;
+
+    // 서버가 보내는 메시지를 고른 언어로 바꾼다.
+    string ServerText(string m) => !korean ? (m == "다시 로그인하세요." ? "Please log in again." : m) : m switch
+    {
+        "Wrong ID or password." => "ID 또는 비밀번호가 맞지 않습니다.",
+        "Account suspended." => "정지된 계정입니다.",
+        "Subscription expired." => "이용 기간이 끝났습니다.",
+        "Too many attempts. Try again in 10 minutes." => "시도가 너무 많습니다. 10분 뒤에 다시 하세요.",
+        "This device already used a free trial." => "이 기기는 이미 무료 체험을 사용했습니다.",
+        "Login failed" => "로그인하지 못했습니다",
+        _ => m
+    };
 
     static string Saved => Path.Combine(Dir, "login.bin");
     string T(string en, string ko) => korean ? ko : en;
@@ -114,6 +126,7 @@ class MainForm : Form
         }
         button.Width = status.Width = 280;
         button.BackColor = Blue;
+        button.ForeColor = Color.White;
         button.FlatAppearance.BorderSize = 0;
         button.Font = new Font("Segoe UI", 12, FontStyle.Bold);
         serverLabel.ForeColor = protocolLabel.ForeColor = Sub;
@@ -281,7 +294,7 @@ class MainForm : Form
             var res = await http.PostAsJsonAsync("/api/login",
                 new { username = user.Text.Trim(), password = pass.Text, device_id = DeviceId(), device_name = "Windows PC" });
             var json = JsonNode.Parse(await res.Content.ReadAsStringAsync());
-            if (!res.IsSuccessStatusCode) throw new Exception(json?["detail"]?.ToString() ?? "Login failed");
+            if (!res.IsSuccessStatusCode) throw new Exception(ServerText(json?["detail"]?.ToString() ?? "Login failed"));
             token = (string)json["token"];
             SaveLogin();
 
