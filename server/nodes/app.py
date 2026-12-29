@@ -43,6 +43,9 @@ def init():
         q("ALTER TABLE devices ADD COLUMN label TEXT DEFAULT ''")
     if "addon" not in [c["name"] for c in q("PRAGMA table_info(payments)")]:
         q("ALTER TABLE payments ADD COLUMN addon INT DEFAULT 0")
+    if "start" not in [c["name"] for c in q("PRAGMA table_info(payments)")]:
+        q("ALTER TABLE payments ADD COLUMN start INT")
+        q("ALTER TABLE payments ADD COLUMN contact TEXT DEFAULT ''")
 
 def device_limit(u):
     """기본 기기 수에 기간이 남은 기기 추가분을 더한다."""
@@ -307,6 +310,13 @@ def product(months, addon):
     name, won, _ = PLANS[months]
     return (f"기기 {addon}대 추가 {name}", ADDON[months] * addon) if addon else (f"{name} 이용권", won)
 
+def refund_amount(p):
+    """결제 후 7일 이내는 전액, 그 뒤에는 안 쓴 날만큼."""
+    won, days, now = product(p["months"], p["addon"])[1], PLANS[p["months"]][2], int(time.time())
+    if now - p["at"] <= 7 * 86400: return won
+    used = min(days, max(0, -(-(now - (p["start"] or p["at"])) // 86400)))
+    return won * (days - used) // days
+
 def pay_page(notice="", status=200, who="", addon=0):
     account = setting("payinfo")
     plans = "".join(f"<option value={m}>{n} (이용권 {won:,}원 · 기기 추가 1대당 {ADDON[m]:,}원)" for m, (n, won, _) in PLANS.items())
@@ -368,11 +378,28 @@ def receipt(pid: int, req: Request):
 @app.post("/admin/payment")
 def payment(req: Request, csrf: str = Form(...), pid: int = Form(...), action: str = Form(...)):
     s = checked(req, csrf)
+    refund = q("SELECT * FROM payments WHERE id=? AND status='refund_req'", (pid,))
+    if refund and action in ("refunded", "deny"):
+        p = refund[0]
+        if action == "refunded":
+            days = PLANS[p["months"]][2] * 86400
+            if p["addon"]:
+                q("DELETE FROM addons WHERE rowid=(SELECT rowid FROM addons WHERE name=? AND count=? ORDER BY until DESC LIMIT 1)", (p["name"], p["addon"]))
+            else:
+                q("UPDATE users SET expires=max(?, expires-?) WHERE name=?", (int(time.time()), days, p["name"]))
+        q("UPDATE payments SET status=? WHERE id=?", ("refunded" if action == "refunded" else "approve", pid))
+        q("INSERT INTO audit VALUES(?,?,?)", (int(time.time()), "payment-" + action, p["name"]))
+        for u in q("SELECT * FROM users WHERE name=?", (p["name"],)): enforce_limit(u)
+        sync_xray()
+        return dashboard(s, "<p>처리했습니다.</p>")
     r = q("SELECT * FROM payments WHERE id=? AND status='pending'", (pid,))
     if not r or action not in ("approve", "reject"): return dashboard(s, "<p>이미 처리한 결제입니다.</p>")
     p = r[0]
     if action == "approve":
         if not q("SELECT 1 FROM users WHERE name=?", (p["name"],)): return dashboard(s, "<p>삭제된 계정입니다.</p>")
+        now = int(time.time())
+        start = now if p["addon"] else max(now, q("SELECT expires FROM users WHERE name=?", (p["name"],))[0]["expires"])
+        q("UPDATE payments SET start=? WHERE id=?", (start, pid))
         if p["addon"]:
             q("INSERT INTO addons VALUES(?,?,?)", (p["name"], p["addon"], int(time.time()) + PLANS[p["months"]][2] * 86400))
         else:
@@ -396,6 +423,9 @@ def admin_payments(tok):
         warn = f"<br><b style=color:red>주의: {p['warn']}</b>" if p["warn"] else ""
         btn = "".join(f"<form method=post action=/admin/payment onsubmit=\"return confirm('{t}할까요?')\">{tok}<input type=hidden name=pid value={p['id']}><button name=action value={a}>{t}</button></form> " for a, t in [("approve", "승인"), ("reject", "거절")])
         out += f"<div class=u><b>{html.escape(p['name'])}</b> · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'])[0]} {product(p['months'], p['addon'])[1]:,}원<br>{time.strftime('%Y-%m-%d %H:%M', time.gmtime(p['at'] + 32400))} · <a href=/admin/receipt/{p['id']} target=_blank>캡처 보기</a>{warn}<br><b>통장에서 입금을 확인한 뒤 승인하세요.</b><br>{btn}</div>"
+    for p in q("SELECT * FROM payments WHERE status='refund_req' ORDER BY at"):
+        btn = "".join(f"<form method=post action=/admin/payment onsubmit=\"return confirm('{t}할까요?')\">{tok}<input type=hidden name=pid value={p['id']}><button name=action value={a}>{t}</button></form> " for a, t in [("refunded", "환불 완료"), ("deny", "환불 거절")])
+        out += f"<div class=u><b>환불 신청</b> · {html.escape(p['name'])} · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'])[0]}<br>돌려줄 금액(오늘 기준) <b>{refund_amount(p):,}원</b><br>연락처: {html.escape(p['contact'] or '')}<br>돈을 보낸 뒤 '환불 완료'를 누르세요.<br>{btn}</div>"
     return out
 
 @app.get("/admin")
@@ -573,8 +603,11 @@ def me_page(s, notice=""):
     devices = q("SELECT * FROM devices WHERE name=? ORDER BY last DESC", (u["name"],))
     rows = "".join(f"<div class=row><div><b>{html.escape(d['label'] or '이름 없는 기기')}</b><small>마지막 사용 {time.strftime('%m-%d %H:%M', time.gmtime(d['last'] + 32400))}</small></div><form method=post action=/me/remove>{tok}<input type=hidden name=device value={d['device']}><button class=sub>로그아웃</button></form></div>" for d in devices) or "<p><small>로그인한 기기가 없어요. 앱에서 로그인하면 여기에 보여요.</small></p>"
     extra = "".join(f"<div class=row><span>기기 {a['count']}대 추가</span><small>{day(a['until'])}까지</small></div>" for a in q("SELECT * FROM addons WHERE name=? AND until>? ORDER BY until", (u["name"], now)))
-    states = {"pending": "확인 중", "approve": "완료", "reject": "거절"}
-    pays = "".join(f"<div class=row><div><b>{product(p['months'], p['addon'])[0]}</b><small>{day(p['at'])} · {product(p['months'], p['addon'])[1]:,}원</small></div><span>{states.get(p['status'], p['status'])}</span></div>" for p in q("SELECT * FROM payments WHERE name=? ORDER BY at DESC LIMIT 10", (u["name"],))) or "<p><small>결제 내역이 없어요.</small></p>"
+    states = {"pending": "확인 중", "approve": "완료", "reject": "거절", "refund_req": "환불 신청됨", "refunded": "환불 완료"}
+    def refund_form(p):
+        if p["status"] != "approve": return ""
+        return f"<details><summary>환불 신청 (지금 약 {refund_amount(p):,}원)</summary><form method=post action=/me/refund>{tok}<input type=hidden name=pid value={p['id']}><input name=contact placeholder='연락받을 이메일 또는 카톡 ID' required maxlength=60><button class=full>신청하기</button></form></details>"
+    pays = "".join(f"<div class=row><div><b>{product(p['months'], p['addon'])[0]}</b><small>{day(p['at'])} · {product(p['months'], p['addon'])[1]:,}원</small></div><span>{states.get(p['status'], p['status'])}</span></div>{refund_form(p)}" for p in q("SELECT * FROM payments WHERE name=? ORDER BY at DESC LIMIT 10", (u["name"],))) or "<p><small>결제 내역이 없어요.</small></p>"
     prices = " · ".join(f"{PLANS[m][0]} {won:,}원" for m, won in ADDON.items())
     add = "<a class='btn full' style=text-align:center href='/pay?addon=1'>기기 추가하기</a>" if not u["trial"] and u["expires"] > now else "<p><small>유료 이용권을 쓰는 중에 살 수 있어요.</small></p>"
     return account_page(f"""<h1>{html.escape(u['name'])}님</h1>{notice}
@@ -592,7 +625,7 @@ def me(req: Request):
     return me_page(s) if s else RedirectResponse("/login", 303)
 
 @app.post("/me/{action}")
-def me_do(action: str, req: Request, csrf: str = Form(""), device: str = Form("", max_length=64), old: str = Form("", max_length=128), new: str = Form("", max_length=128)):
+def me_do(action: str, req: Request, csrf: str = Form(""), device: str = Form("", max_length=64), pid: int = Form(0), contact: str = Form("", max_length=60), old: str = Form("", max_length=128), new: str = Form("", max_length=128)):
     s = web_session(req)
     if not s: return RedirectResponse("/login", 303)
     if not hmac.compare_digest(s["csrf"].encode(), csrf.encode()): raise HTTPException(403)
@@ -609,6 +642,11 @@ def me_do(action: str, req: Request, csrf: str = Form(""), device: str = Form(""
         q("DELETE FROM devices WHERE name=?", (name,))
         q("UPDATE users SET uuid=? WHERE name=?", (str(uuid.uuid4()), name))
         msg = "모든 기기를 로그아웃했어요."
+    elif action == "refund":
+        if not contact.strip(): return me_page(s, "<p class=err>연락받을 곳을 적어 주세요.</p>")
+        if not q("SELECT 1 FROM payments WHERE id=? AND name=? AND status='approve'", (pid, name)): return me_page(s, "<p class=err>환불을 신청할 수 없는 결제예요.</p>")
+        q("UPDATE payments SET status='refund_req', contact=? WHERE id=?", (contact.strip(), pid))
+        return me_page(s, "<p class=ok>환불 신청을 받았어요. 남겨 주신 곳으로 연락드릴게요.</p>")
     elif action == "password":
         if len(new) < 8: return me_page(s, "<p class=err>새 비밀번호는 8자 이상이에요.</p>")
         if not check_password(req, name, old): return me_page(s, "<p class=err>현재 비밀번호가 틀렸어요.</p>")
@@ -731,11 +769,10 @@ def get_page_route():
     return get_page()
 
 MASCOT = """<div class=pet><span class=ring></span><span class=ring></span><svg viewBox="0 0 120 120" role=img aria-label="Bluepine mascot">
-<path d="M60 22c2-9 10-14 18-12-1 9-8 14-18 12z" fill="#34D399"/><ellipse cx="60" cy="66" rx="36" ry="44" fill="#8B5E3C"/>
-<path d="M28 52q11 14 21 0q11 14 22 0q11 14 21 0M27 84q11 13 22 0q11 13 22 0q11 13 22 0" fill="none" stroke="#6B4429" stroke-width="3"/>
-<ellipse cx="60" cy="68" rx="25" ry="19" fill="#F6E3C5"/><circle cx="50" cy="65" r="4" fill="#22170F"/><circle cx="70" cy="65" r="4" fill="#22170F"/>
-<circle cx="51.5" cy="63.5" r="1.3" fill="#fff"/><circle cx="71.5" cy="63.5" r="1.3" fill="#fff"/><circle cx="43" cy="74" r="4" fill="#F4A6A6"/><circle cx="77" cy="74" r="4" fill="#F4A6A6"/>
-<path d="M54 73q6 7 12 0" fill="none" stroke="#22170F" stroke-width="2.5" stroke-linecap="round"/></svg></div>"""
+<g fill="#B9DCF5"><circle cx="40" cy="73" r="23"/><circle cx="61" cy="58" r="28"/><circle cx="80" cy="75" r="20"/><rect x="35" y="72" width="49" height="24" rx="12"/></g>
+<g fill="#fff"><circle cx="40" cy="69" r="23"/><circle cx="61" cy="54" r="28"/><circle cx="80" cy="71" r="20"/><rect x="35" y="68" width="49" height="24" rx="12"/></g>
+<circle cx="50" cy="67" r="4" fill="#3A2418"/><circle cx="70" cy="67" r="4" fill="#3A2418"/><circle cx="51.5" cy="65.5" r="1.4" fill="#fff"/><circle cx="71.5" cy="65.5" r="1.4" fill="#fff"/>
+<ellipse cx="39" cy="74" rx="5.5" ry="3.6" fill="#FFA9BC"/><ellipse cx="81" cy="74" rx="5.5" ry="3.6" fill="#FFA9BC"/><path d="M53 73a7 9 0 0 0 14 0z" fill="#C4566A"/></svg></div>"""
 
 SITE_CSS = """*{box-sizing:border-box;margin:0;padding:0}
 body{background:#fff;color:#16213A;font:16px/1.65 Pretendard,system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;word-break:keep-all}
@@ -771,15 +808,17 @@ h2{font-size:28px;text-align:center;letter-spacing:-.01em}.lead{text-align:cente
 input,select,form button{width:100%;margin-top:10px;padding:14px 16px;border-radius:13px;border:1px solid #DCE3F0;background:#fff;color:#16213A;font:inherit}
 input:focus,select:focus{outline:2px solid #2F6BFF}form button{background:#2F6BFF;border:0;color:#fff;font-weight:700;cursor:pointer}
 .dls{display:flex;gap:14px;max-width:560px;margin:24px auto 0}.dl{flex:1;border:1px solid #E3E9F4;border-radius:18px;padding:18px;text-align:center}.dl b{display:block;font-size:18px}.dl small{color:#6B7890}.off{opacity:.5}
-.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:28px}.cards>div{background:#F7F9FD;border-radius:22px;padding:26px}.cards i{font-style:normal;font-size:28px}.cards b{display:block;margin-top:8px}.cards p{color:#6B7890;font-size:14px}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}.steps>div{text-align:center;padding:14px 6px}.steps i{display:block;width:34px;height:34px;line-height:34px;margin:0 auto 8px;border-radius:50%;background:#2F6BFF;color:#fff;font-style:normal;font-weight:800}
+.refund{max-width:560px;margin:24px auto 0;border:1px solid #E3E9F4;border-radius:22px;padding:6px 20px}.refund p{display:flex;justify-content:space-between;gap:12px;padding:14px 0}.refund p+p{border-top:1px solid #EAEFF7}.refund span{color:#2F6BFF;font-weight:700;text-align:right}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:28px}.cards>div{background:#F7F9FD;border-radius:22px;padding:26px}.cards i{font-style:normal;font-size:28px}.cards b{display:block;margin-top:8px}.cards p{color:#6B7890;font-size:14px}
 .servers{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:24px}.servers li{display:flex;gap:12px;align-items:center;border:1px solid #E3E9F4;border-radius:16px;padding:14px 16px}.servers i{font-style:normal;font-size:28px}.servers small{display:block;color:#6B7890}
 h3{font-size:20px;padding-bottom:12px;border-bottom:2px solid #16213A}
 .notices li{display:flex;justify-content:space-between;gap:12px;padding:14px 2px;border-bottom:1px solid #EAEFF7}.notices time{color:#97A3BA;font-size:14px}
 details{border-bottom:1px solid #EAEFF7;padding:14px 2px}summary{cursor:pointer;font-weight:600}details p{margin-top:8px}
 .ok,.err{max-width:560px;margin:20px auto 0;padding:14px 18px;border-radius:14px;text-align:center}.ok{background:#E3F8EE;color:#0E6B45}.err{background:#FDECEE;color:#B0243A}
 footer{background:#16213A;color:#AAB6D0;font-size:13px;padding:32px 0}footer b{color:#fff;font-size:15px}
-@media(max-width:820px){nav{display:none}.hero,.split{grid-template-columns:1fr}.hero{text-align:center;padding-top:44px}.acts{justify-content:center}.plans,.servers{grid-template-columns:1fr 1fr}.cards{grid-template-columns:1fr}.band h2,.band p{text-align:center}}
-@media(max-width:420px){.plan{padding:24px 10px}.plan strong{font-size:24px}.bar{gap:10px}}
+@media(max-width:820px){nav{display:none}.hero,.split{grid-template-columns:1fr}.hero{text-align:center;padding-top:44px}.acts{justify-content:center}.plans,.servers,.cards{grid-template-columns:1fr 1fr}.band h2,.band p{text-align:center}}
+@media(max-width:420px){.cards>div{padding:18px 14px}.plan{padding:24px 10px}.plan strong{font-size:24px}.bar{gap:10px}}
 """
 
 def get_page(notice="", status=200):
@@ -791,9 +830,11 @@ def get_page(notice="", status=200):
         return f"<a class=dl href=/download/{FILES[kind][0]}><b>{label}</b><small>v{v['version']} · {v['size'] // 1_000_000} MB</small></a>"
     places = "".join(f"<span>{f} {L(en, ko)}</span>" for f, en, ko in [("🇯🇵", "Japan", "일본"), ("🇸🇬", "Singapore", "싱가포르"), ("🇺🇸", "USA", "미국"), ("🇮🇪", "Ireland", "아일랜드")])
     cards = "".join(f"<div><i>{icon}</i><b>{L(a, b)}</b><p>{L(c, d)}</p></div>" for icon, a, b, c, d in [
-        ("⚡", "One button", "버튼 하나", "No settings to learn.", "복잡한 설정이 없어요."),
-        ("🔀", "Many routes", "여러 연결 방식", "Tries another method when one fails.", "막히면 다른 방식으로 바꿔 시도해요."),
-        ("📱", "Android and Windows", "안드로이드·윈도우", "The app tells you when to update.", "새 버전이 나오면 앱이 알려 줘요.")])
+        ("👆", "One button", "버튼 하나면 끝", "No settings to learn.", "설정을 몰라도 돼요."),
+        ("🔀", "Another way when blocked", "막히면 다른 길로", "Over 10 connection methods, switched automatically.", "10가지가 넘는 연결 방식을 자동으로 바꿔요."),
+        ("💳", "No auto-billing", "자동 결제 없음", "You pay only when you choose to.", "원할 때만 직접 결제해요."),
+        ("🔎", "Leak check", "유출 확인", "See if your email is in known leaks.", "내 이메일이 유출됐는지 앱에서 확인해요.")])
+    steps = "".join(f"<div><i>{n}</i><b>{L(a, b)}</b></div>" for n, a, b in [("1", "Make an ID", "아이디 만들기"), ("2", "Get the app", "앱 받기"), ("3", "Press the cloud", "구름이 누르기")])
     servers = "".join(f"<li><i>{f}</i><div><b>{L(en, ko)}</b><small>{L(c, d)}</small></div></li>" for f, en, ko, c, d in [
         ("🇯🇵", "Japan", "일본", "Tokyo", "도쿄"), ("🇸🇬", "Singapore", "싱가포르", "Singapore", "싱가포르"),
         ("🇺🇸", "USA", "미국", "Oregon", "오리건"), ("🇮🇪", "Ireland", "아일랜드", "Dublin", "더블린")])
@@ -814,21 +855,23 @@ def get_page(notice="", status=200):
         ("The install is blocked on my phone.", "폰에서 설치가 막혀요.", "Android may warn about apps from outside the Play Store. Check the message before you choose to continue.", "플레이 스토어 밖의 앱은 안드로이드가 경고할 수 있어요. 안내를 확인한 뒤 진행해 주세요.")])
     return HTMLResponse(f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Bluepine VPN</title><style>{SITE_CSS}</style>
-<header><div class="wrap bar"><a class=logo href=#top>🌲 Bluepine</a><nav><a href=#download>{L("Download", "다운로드")}</a><a href=#price>{L("Pricing", "요금")}</a><a href=/pay>{L("Payment", "결제")}</a><a href=#help>{L("Support", "고객센터")}</a><a href=/login>{L("My account", "내 계정")}</a></nav><a href=/login style=font-size:14px;font-weight:700;white-space:nowrap>{L("Log in", "로그인")}</a><button id=lang type=button>English</button><a class=cta href=#signup>{L("Sign up", "회원가입")}</a></div></header>
+<header><div class="wrap bar"><a class=logo href=#top>🌲 Bluepine</a><nav><a href=#download>{L("Download", "다운로드")}</a><a href=#why>{L("Why", "왜 블루파인")}</a><a href=#price>{L("Pricing", "요금")}</a><a href=#refund>{L("Refunds", "환불")}</a><a href=#help>{L("Support", "고객센터")}</a><a href=/login>{L("My account", "내 계정")}</a></nav><a href=/login style=font-size:14px;font-weight:700;white-space:nowrap>{L("Log in", "로그인")}</a><button id=lang type=button>English</button><a class=cta href=#signup>{L("Sign up", "회원가입")}</a></div></header>
 <main id=top>{notice}
 <section class="wrap hero"><div><span class=tag>{L("7 days free", "7일 무료 체험")}</span><h1>{L("Connect with<br><u>one button</u>", "버튼 하나로<br><u>간편하게 연결</u>")}</h1>
 <p>{L("A simple VPN for Android and Windows. No auto-billing.", "안드로이드와 윈도우에서 쓰는 VPN. 자동 결제가 없어요.")}</p>
 <div class=acts><a class=main href=#signup>{L("Start free", "무료로 시작하기")}</a><a class=sec href=#download>{L("Get the app", "앱 받기")}</a></div></div>
 <div class=phone aria-hidden=true>{MASCOT}<b>{L("Connected", "연결됨")}</b><small>🇯🇵 {L("Japan · Tokyo", "일본 · 도쿄")}</small><div class=sw></div></div></section>
-<section class=wrap id=price><h2>{L("Choose a plan", "이용권 선택")}</h2><p class=lead>{L("Pay by Korean bank transfer. Time is added after we confirm it.", "계좌이체로 결제하면 입금 확인 후 기간이 늘어나요.")}</p><div class=plans>{plans}</div></section>
+<section class=wrap id=why><h2>{L("Why Bluepine?", "왜 블루파인?")}</h2><div class=cards>{cards}</div>
+<div class=steps>{steps}</div></section>
+<section class="wrap" id=price><h2>{L("Choose a plan", "이용권 선택")}</h2><p class=lead>{L("Pay by Korean bank transfer. Time is added after we confirm it.", "계좌이체로 결제하면 입금 확인 후 기간이 늘어나요.")}</p><div class=plans>{plans}</div></section>
+<section class=wrap id=refund><h2>{L("Refunds", "환불 안내")}</h2><div class=refund><p><b>{L("Within 7 days of payment", "결제 후 7일 이내")}</b><span>{L("Full refund", "전액 환불")}</span></p><p><b>{L("After 7 days", "7일이 지나면")}</b><span>{L("Unused days refunded", "안 쓴 기간만큼 환불")}</span></p><p><b>{L("How", "신청 방법")}</b><span><a href=/login>{L("My account &gt; Payments", "내 계정 &gt; 결제 내역")}</a></span></p></div></section>
 <section class=band id=signup><div class="wrap split"><div><h2>{L("Try it free for 7 days", "7일 무료로 써 보세요")}</h2><p>{L("Make an ID, download the app, and log in. No payment info needed.", "아이디를 만들고 앱을 받아 로그인하면 끝이에요. 결제 정보는 필요 없어요.")}</p></div>
 <form method=post action=/signup><input name=name aria-label=ID placeholder="ID (3-20, A-Z 0-9)" pattern="[A-Za-z0-9_-]{{3,20}}" autocomplete=username required>
 <input name=password type=password aria-label=Password placeholder="Password (8+)" minlength=8 maxlength=128 autocomplete=new-password required>
 <button>{L("Create account", "계정 만들기")}</button></form></div></section>
 <section class=wrap id=download><h2>{L("Download", "다운로드")}</h2><p class=lead>{L("Android: allow installs from this source when asked. Windows: extract all files, then run Bluepine.exe.", '안드로이드는 "이 출처 허용"을 켜 주세요. 윈도우는 압축을 모두 풀고 Bluepine.exe를 실행하세요.')}</p>
 <div class=dls>{button("apk", "Android")}{button("windows", "Windows")}</div></section>
-<section class=wrap><h2>{L("Why Bluepine", "블루파인의 특징")}</h2><div class=cards>{cards}</div>
-<h2 style=margin-top:56px>{L("Server locations", "서버 위치")}</h2><ul class=servers>{servers}</ul></section>
+<section class=wrap><h2>{L("Server locations", "서버 위치")}</h2><ul class=servers>{servers}</ul></section>
 <section class="wrap split" id=help><div><h3>{L("Notices", "공지사항")}</h3><ul class=notices>{notices}</ul></div><div><h3>{L("Questions", "자주 묻는 질문")}</h3>{faq}</div></section>
 </main>
 <footer><div class=wrap><b>🌲 Bluepine VPN</b><p>{L("Test version, may not connect on every network. Some countries restrict VPN use; check local law first.", "시험 버전이라 연결되지 않을 수 있어요. VPN을 제한하는 나라가 있으니 현지 법을 먼저 확인해 주세요.")}</p></div></footer>
