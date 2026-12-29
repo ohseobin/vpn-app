@@ -42,12 +42,21 @@ class MainActivity : Activity() {
     private var busy = false
     private val korean get() = Api.prefs(this).getString("lang", "en") == "ko"
     private fun tr(en: String, ko: String) = if (korean) ko else en
-    private fun serverText(m: String?) = if (!korean) m ?: "" else mapOf(
+    private fun serverText(m: String?) = if (!korean) (if (m == "다시 로그인하세요.") "Please log in again." else m ?: "") else mapOf(
+        "다시 로그인하세요." to "다시 로그인하세요.",
         "Wrong ID or password." to "ID 또는 비밀번호가 맞지 않습니다.",
         "Account suspended." to "정지된 계정입니다.",
         "Subscription expired." to "이용 기간이 끝났습니다.",
         "This account is registered to another device." to "다른 기기에 등록된 계정입니다.",
-        "Too many attempts. Try again in 10 minutes." to "시도가 너무 많습니다. 10분 뒤에 다시 하세요."
+        "Too many attempts. Try again in 10 minutes." to "시도가 너무 많습니다. 10분 뒤에 다시 하세요.",
+        "This device already used a free trial." to "이 기기는 이미 무료 체험을 사용했습니다.",
+        "Not connected" to "연결 안 됨",
+        "Connected" to "연결됨",
+        "Disconnected" to "연결이 끊겼습니다",
+        "Optimizing connection..." to "연결 최적화 중...",
+        "Trying another protocol..." to "다른 방식으로 시도 중...",
+        "Trying AmneziaWG..." to "AmneziaWG로 시도 중...",
+        "WireGuard could not connect on this network" to "이 네트워크에서는 WireGuard로 연결할 수 없습니다"
     )[m] ?: m ?: ""
     private fun languageSwitch() = label(tr("한국어로 보기", "View in English"), 14f, BLUE, center = true).apply {
         setPadding(0, dp(12), 0, dp(12))
@@ -296,7 +305,7 @@ class MainActivity : Activity() {
             val on = connected
             map.connected = on
             val t = if (on) (SystemClock.elapsedRealtime() - since) / 1000 else 0L
-            time.text = if (on) String.format(Locale.US, "%02d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) else (if (useAwg) awgMessage else null) ?: TunnelService.message
+            time.text = if (on) String.format(Locale.US, "%02d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) else serverText((if (useAwg) awgMessage else null) ?: TunnelService.message)
             val key = "$on $busy"
             if (key != shown) {
                 shown = key

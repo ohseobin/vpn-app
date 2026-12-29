@@ -455,12 +455,14 @@ def dashboard(s, notice=""):
 
 @app.post("/admin/login")
 def admin_login(req: Request, password: str = Form(...)):
-    throttle("admin")
+    # 접속 주소별로 제한한다. 남이 틀린 비밀번호를 반복해도 관리자가 잠기지 않는다.
+    key = ("admin", req.client.host)
+    throttle(key)
     a = q("SELECT * FROM admin WHERE id=1")[0]
     try:
         ph.verify(a["pw"], password)
     except Exception:
-        fails["admin"].append(time.time())
+        fails[key].append(time.time())
         raise HTTPException(401, "로그인 실패")
     sid = secrets.token_urlsafe(32)
     q("INSERT INTO sessions VALUES(?,?,?)", (sha(sid), secrets.token_urlsafe(24), int(time.time()) + 1800))
@@ -474,13 +476,17 @@ def checked(req, csrf):
         raise HTTPException(403, "다시 로그인하세요.")
     return s
 
+def name_taken(name):
+    """쓰는 중인 아이디와, 삭제됐지만 결제 내역이 남은 아이디는 다시 만들 수 없다."""
+    return bool(q("SELECT 1 FROM users WHERE lower(name)=lower(?) UNION SELECT 1 FROM payments WHERE lower(name)=lower(?)", (name, name)))
+
 def show_pw(s, name, pw):
     return dashboard(s, f"<p class=u>ID <b>{html.escape(name)}</b> / 비밀번호 <b>{html.escape(pw)}</b><br>지금만 보입니다.</p>")
 
 @app.post("/admin/create")
 def create(req: Request, csrf: str = Form(...), name: str = Form(..., pattern="^[A-Za-z0-9_-]{3,32}$"), days: int = Form(..., ge=1, le=365), password: str = Form("", max_length=128)):
     s = checked(req, csrf)
-    if q("SELECT 1 FROM users WHERE name=?", (name,)): return dashboard(s, "<p>이미 있는 ID입니다.</p>")
+    if name_taken(name): return dashboard(s, "<p>이미 있거나 결제 내역이 남은 ID입니다.</p>")
     if password and len(password) < 8: return dashboard(s, "<p>비밀번호는 8자 이상이어야 합니다.</p>")
     pw = password or secrets.token_urlsafe(9)
     q("INSERT INTO users(name,pw,uuid,expires) VALUES(?,?,?,?)", (name, ph.hash(pw), str(uuid.uuid4()), int(time.time()) + days * 86400))
@@ -755,7 +761,7 @@ def signup(req: Request, name: str = Form("", max_length=64), password: str = Fo
     if len(password) < 8: return fail("비밀번호는 8자 이상이에요.", "Password: at least 8 characters.")
     if who in signups: return fail("무료 체험은 하루에 한 번만 만들 수 있어요.", "One free trial per day.")
     if len(signups) >= SIGNUPS_PER_DAY: return fail("오늘 무료 체험이 마감됐어요.", "Today's free trials are full.")
-    if q("SELECT 1 FROM users WHERE lower(name)=lower(?)", (name,)): return fail("이미 있는 아이디예요.", "That ID is taken.")
+    if name_taken(name): return fail("이미 있는 아이디예요.", "That ID is taken.")
     signups[who] = now
     try:
         q("INSERT INTO users(name,pw,uuid,expires,max_devices,trial) VALUES(?,?,?,?,1,1)", (name, ph.hash(password), str(uuid.uuid4()), int(now) + 7 * 86400))
