@@ -2,6 +2,7 @@ package app.bluepine
 
 import libv2ray.Libv2ray
 import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import android.app.Activity
@@ -548,14 +549,25 @@ class MainActivity : Activity() {
     private fun fastest(configs: List<String>): List<String> {
         Libv2ray.initCoreEnv(filesDir.absolutePath, "")
         val pool = Executors.newFixedThreadPool(configs.size)
-        val jobs = configs.map { config ->
-            Callable { runCatching { Libv2ray.measureOutboundDelay(config, "https://www.gstatic.com/generate_204") }.getOrDefault(-1L) }
+        // 먼저 성공한 길이 나오면 나머지를 기다리지 않고 바로 쓴다.
+        val race = ExecutorCompletionService<Pair<Int, Long>>(pool)
+        configs.forEachIndexed { i, config ->
+            race.submit(Callable { i to runCatching { Libv2ray.measureOutboundDelay(config, "https://www.gstatic.com/generate_204") }.getOrDefault(-1L) })
         }
-        val delays = pool.invokeAll(jobs, 8, TimeUnit.SECONDS).map { f -> runCatching { f.get() }.getOrDefault(-1L) }
+        val deadline = System.currentTimeMillis() + 8000
+        var winner = -1
+        var left = configs.size
+        while (winner < 0 && left > 0) {
+            val done = race.poll(deadline - System.currentTimeMillis(), TimeUnit.MILLISECONDS) ?: break
+            left--
+            val (i, delay) = runCatching { done.get() }.getOrNull() ?: continue
+            if (delay > 0) winner = i
+        }
         pool.shutdownNow()
-        // 시험이 모두 실패해도 지난번에 성공한 방식을 먼저 시도한다.
+        // 나머지는 지난번에 성공한 방식부터 예비로 둔다.
         val last = Api.prefs(this).getString("lastGood", null)
-        return configs.indices.sortedBy { if (delays[it] > 0) delays[it] else if (configs[it] == last) Long.MAX_VALUE - 1 else Long.MAX_VALUE }.map { configs[it] }
+        val rest = configs.indices.filter { it != winner }.sortedBy { if (configs[it] == last) 0 else 1 }
+        return (listOfNotNull(winner.takeIf { it >= 0 }) + rest).map { configs[it] }
     }
 
     private fun start(i: Intent) {

@@ -38,8 +38,11 @@ fun hysteriaConfig(login: JSONObject, obfs: Boolean = false, hop: Boolean = fals
 
 private fun reality(s: JSONObject) = obj(
     "serverName" to s.getString("sni"), "publicKey" to s.getString("publicKey"),
-    "shortId" to s.getString("shortId"), "fingerprint" to s.getString("fingerprint")
+    "shortId" to s.getString("shortId"), "fingerprint" to fingerprint()
 )
+
+/** 브라우저 지문을 일주일마다 바꾼다. */
+private fun fingerprint() = listOf("chrome", "firefox", "safari")[((System.currentTimeMillis() / 604_800_000L) % 3).toInt()]
 
 /** TLS 첫 인사를 잘게 나눠 보내는 출구. 다른 출구가 dialerProxy로 거쳐 간다. */
 private fun fragment() = obj(

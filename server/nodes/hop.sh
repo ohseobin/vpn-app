@@ -25,3 +25,8 @@ UNIT
 systemctl daemon-reload && systemctl enable vpn-hop >/dev/null 2>&1 && systemctl restart vpn-hop
 touch /etc/vpn-hop
 echo "성공: 포트 호핑 (UDP 20000-20200)"
+
+# BBR: 손실이 있는 해외망에서 TCP 속도를 올린다.
+modprobe tcp_bbr || true
+printf 'net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n' > /etc/sysctl.d/99-bbr.conf
+sysctl -p /etc/sysctl.d/99-bbr.conf || echo "BBR 설정은 건너뜀"
