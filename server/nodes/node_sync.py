@@ -8,10 +8,57 @@ API, TOKEN = os.environ["API"], os.environ["NODE_TOKEN"]
 def ss_key(psk, uuid):
     return base64.b64encode(hmac.new(base64.b64decode(psk), uuid.encode(), hashlib.sha256).digest()[:16]).decode()
 
-def apply_xray(users):
+XRAY = "/usr/local/bin/xray"
+wg_last = {}
+
+def add_stats(cfg):
+    """Xray에 사용량 집계를 켠다. 바뀌었으면 True."""
+    before = json.dumps(cfg, sort_keys=True)
+    cfg["stats"] = {}
+    cfg["api"] = {"tag": "api", "services": ["StatsService"]}
+    level = cfg.setdefault("policy", {}).setdefault("levels", {}).setdefault("0", {})
+    level.update(statsUserUplink=True, statsUserDownlink=True, statsUserOnline=True)
+    if not any(i.get("tag") == "api" for i in cfg["inbounds"]):
+        cfg["inbounds"].append({"tag": "api", "listen": "127.0.0.1", "port": 10085, "protocol": "dokodemo-door", "settings": {"address": "127.0.0.1"}})
+    rules = cfg.setdefault("routing", {}).setdefault("rules", [])
+    if not any(r.get("outboundTag") == "api" for r in rules):
+        rules.insert(0, {"type": "field", "inboundTag": ["api"], "outboundTag": "api"})
+    return json.dumps(cfg, sort_keys=True) != before
+
+def xray_api(*a):
+    r = subprocess.run([XRAY, "api", a[0], "--server=127.0.0.1:10085", *a[1:]], check=True, capture_output=True, text=True, timeout=10)
+    return json.loads(r.stdout or "{}")
+
+def collect(users, usage, ips):
+    """usage에는 바이트를 더하고(보낼 때까지 보관), ips에는 지금 접속 주소를 담는다."""
+    try:
+        for st in xray_api("statsquery", "-pattern", "user>>>", "-reset").get("stat", []):
+            name = st["name"].split(">>>")[1][2:]
+            usage[name] = usage.get(name, 0) + int(st.get("value", 0))
+        for item in xray_api("statsgetallonlineusers").get("users", []):
+            email = item.split(">>>")[1]
+            if email.startswith("s:"):
+                ips[email[2:]] = list(xray_api("statsonlineiplist", "-email", email).get("ips", {}))
+    except Exception:
+        pass
+    names = {u["awgKey"]: u["name"] for u in users if "awgKey" in u}
+    for cmd, iface in (("awg", "awg0"), ("wg", "wg0")):
+        try:
+            out = subprocess.run([cmd, "show", iface, "transfer"], check=True, capture_output=True, text=True, timeout=10).stdout
+        except Exception:
+            continue
+        for line in out.splitlines():
+            key, rx, tx = line.split("\t")
+            total, last = int(rx) + int(tx), wg_last.get((iface, key))
+            wg_last[(iface, key)] = total
+            if last is not None and key in names:
+                usage[names[key]] = usage.get(names[key], 0) + (total - last if total >= last else total)
+
+def apply_xray(users, subs=(), before_restart=lambda: None):
     cfg = json.load(open(CONF))
     changed = False
     for ib in cfg["inbounds"]:
+        if ib.get("tag") == "api": continue
         st = ib["settings"]
         new = [c for c in st["clients"] if c.get("email") == "reserved"]
         for u in users:
@@ -20,9 +67,14 @@ def apply_xray(users):
             elif ib["tag"] == "xhttp": c = {"id": u["uuid"]}
             else: c = {"id": u["uuid"], "flow": "xtls-rprx-vision"}
             new.append({**c, "email": "u:" + u["name"]})
+        if ib["protocol"] == "vless":
+            flow = {} if ib["tag"] == "xhttp" else {"flow": "xtls-rprx-vision"}
+            new += [{"id": s["uuid"], **flow, "email": "s:" + s["name"]} for s in subs]
         changed = changed or new != st["clients"]
         st["clients"] = new
+    changed = add_stats(cfg) or changed
     if changed:
+        before_restart()
         with open(CONF, "w") as f: json.dump(cfg, f, indent=2)
         subprocess.run(["systemctl", "restart", "xray"], check=True)
 
@@ -35,11 +87,23 @@ def apply_peers(users, cmd, iface, ip_key):
     for key, ip in want.items():
         if have.get(key) != ip: subprocess.run([cmd, "set", iface, "peer", key, "allowed-ips", ip], check=True)
 
+usage, users = {}, []
 while True:
+    ips = {}
+    try:
+        collect(users, usage, ips)
+        if usage or ips:
+            body = json.dumps({"usage": usage, "ips": ips}).encode()
+            urllib.request.urlopen(urllib.request.Request(API + "/api/node/usage", body,
+                {"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json"}), timeout=15)
+            usage = {}
+    except Exception as e:
+        print("usage failed:", e, flush=True)
     try:
         req = urllib.request.Request(API + "/api/node", headers={"Authorization": "Bearer " + TOKEN})
-        users = json.load(urllib.request.urlopen(req, timeout=15))["users"]
-        apply_xray(users)
+        data = json.load(urllib.request.urlopen(req, timeout=15))
+        users = data["users"]
+        apply_xray(users, data.get("subs", []), lambda: collect(users, usage, {}))
         apply_peers(users, "awg", "awg0", "awgIp")
         if os.path.exists("/etc/wireguard/wg0.pub"): apply_peers(users, "wg", "wg0", "wgIp")
     except Exception as e:

@@ -1,7 +1,7 @@
-import os, re, json, time, uuid, hmac, base64, hashlib, secrets, sqlite3, subprocess, html, threading, tempfile, urllib.request
+import os, re, json, time, urllib.parse, uuid, hmac, base64, hashlib, secrets, sqlite3, subprocess, html, threading, tempfile, urllib.request
 from argon2 import PasswordHasher
 from fastapi import FastAPI, Request, Form, HTTPException, UploadFile, File
-from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse
+from fastapi.responses import PlainTextResponse, HTMLResponse, RedirectResponse, FileResponse
 from pydantic import BaseModel, Field
 
 DB = os.environ.get("VPN_DB", "/var/lib/vpn/vpn.db")
@@ -46,6 +46,34 @@ def init():
     if "start" not in [c["name"] for c in q("PRAGMA table_info(payments)")]:
         q("ALTER TABLE payments ADD COLUMN start INT")
         q("ALTER TABLE payments ADD COLUMN contact TEXT DEFAULT ''")
+    if "quota" not in [c["name"] for c in q("PRAGMA table_info(payments)")]:
+        q("ALTER TABLE payments ADD COLUMN quota INT DEFAULT 200")
+    have = [c["name"] for c in q("PRAGMA table_info(users)")]
+    for col, kind in (("used", "INT DEFAULT 0"), ("period", "INT"), ("sub", "TEXT"), ("sub_uuid", "TEXT"), ("blocked", "INT DEFAULT 0"), ("strikes", "INT DEFAULT 0")):
+        if col not in have: q(f"ALTER TABLE users ADD COLUMN {col} {kind}")
+    q("CREATE TABLE IF NOT EXISTS quotas(name TEXT, start INT, end INT, gb INT, pid INT)")
+
+# ---------- 월 데이터 한도 ----------
+GB = 1_000_000_000
+TRIAL_GB, DEFAULT_GB, MONTH = 20, 200, 30 * 86400
+
+def quota_gb(u):
+    """체험은 20GB. 결제한 한도가 겹치면 큰 쪽, 기록이 없는 기존 계정은 200GB."""
+    if u["trial"]: return TRIAL_GB
+    now = int(time.time())
+    r = q("SELECT MAX(gb) AS gb FROM quotas WHERE name=? AND start<=? AND end>?", (u["name"], now, now))[0]
+    return r["gb"] or DEFAULT_GB
+
+def over(u): return (u["used"] or 0) >= quota_gb(u) * GB
+
+def roll_periods():
+    now = int(time.time())
+    q("UPDATE users SET period=? WHERE period IS NULL", (now,))
+    q("UPDATE users SET used=0, period=period+((?-period)/?)*? WHERE ?-period>=?", (now, MONTH, MONTH, now, MONTH))
+
+def allowed():
+    """지금 접속해도 되는 계정."""
+    return [u for u in q("SELECT rowid AS id, * FROM users WHERE active=1 AND expires>?", (int(time.time()),)) if not over(u)]
 
 def device_limit(u):
     """기본 기기 수에 기간이 남은 기기 추가분을 더한다."""
@@ -79,7 +107,7 @@ def awg_ip(rowid):
     return f"10.66.{rowid // 250 + 1}.{rowid % 250 + 2}"
 
 def sync_peers(cmd, iface, ip_of):
-    rows = q("SELECT rowid AS id, uuid FROM users WHERE active=1 AND expires>? AND device IS NOT NULL", (int(time.time()),))
+    rows = [u for u in allowed() if u["device"]]
     want = {awg_keys(r["uuid"])[1]: ip_of(r["id"]) + "/32" for r in rows}
     out = subprocess.run([cmd, "show", iface, "allowed-ips"], check=True, capture_output=True, text=True).stdout
     have = dict(l.split("\t", 1) for l in out.splitlines() if "\t" in l)
@@ -132,6 +160,84 @@ def ss_user(name):
     if not ib: return None
     return ss_key(ib["settings"]["password"], q("SELECT uuid FROM users WHERE name=?", (name,))[0]["uuid"])
 
+# ---------- 사용량과 구독 링크 돌려쓰기 감지 ----------
+XRAY_BIN = os.environ.get("XRAY_BIN", "/usr/local/bin/xray")
+STATS_API = "127.0.0.1:10085"
+SHARE_IPS, SHARE_SECONDS, SEEN_SECONDS = 3, 600, 150
+salt = secrets.token_bytes(16)
+link_ips, link_since, wg_last = {}, {}, {}  # 접속 주소는 해시로 메모리에만 잠깐 둔다
+
+def add_stats(cfg):
+    """Xray에 사용량 집계를 켠다. 바뀌었으면 True."""
+    before = json.dumps(cfg, sort_keys=True)
+    cfg["stats"] = {}
+    cfg["api"] = {"tag": "api", "services": ["StatsService"]}
+    level = cfg.setdefault("policy", {}).setdefault("levels", {}).setdefault("0", {})
+    level.update(statsUserUplink=True, statsUserDownlink=True, statsUserOnline=True)
+    if not any(i.get("tag") == "api" for i in cfg["inbounds"]):
+        cfg["inbounds"].append({"tag": "api", "listen": "127.0.0.1", "port": 10085, "protocol": "dokodemo-door", "settings": {"address": "127.0.0.1"}})
+    rules = cfg.setdefault("routing", {}).setdefault("rules", [])
+    if not any(r.get("outboundTag") == "api" for r in rules):
+        rules.insert(0, {"type": "field", "inboundTag": ["api"], "outboundTag": "api"})
+    return json.dumps(cfg, sort_keys=True) != before
+
+def xray_api(*a):
+    r = subprocess.run([XRAY_BIN, "api", a[0], "--server=" + STATS_API, *a[1:]], check=True, capture_output=True, text=True, timeout=10)
+    return json.loads(r.stdout or "{}")
+
+def collect():
+    """이 서버의 (계정별 바이트, 링크별 접속 주소)."""
+    usage, ips = {}, {}
+    try:
+        for st in xray_api("statsquery", "-pattern", "user>>>", "-reset").get("stat", []):
+            email = st["name"].split(">>>")[1]
+            if email[:2] in ("u:", "s:"): usage[email[2:]] = usage.get(email[2:], 0) + int(st.get("value", 0))
+        for item in xray_api("statsgetallonlineusers").get("users", []):
+            email = item.split(">>>")[1]
+            if email.startswith("s:"):
+                ips[email[2:]] = list(xray_api("statsonlineiplist", "-email", email).get("ips", {}))
+    except Exception:
+        pass
+    if os.environ.get("AWG_SECRET"):
+        names = {awg_keys(r["uuid"])[1]: r["name"] for r in q("SELECT name, uuid FROM users")}
+        for cmd, iface in ((AWG, "awg0"), (WG, "wg0")):
+            try:
+                out = subprocess.run([cmd, "show", iface, "transfer"], check=True, capture_output=True, text=True, timeout=10).stdout
+            except Exception:
+                continue
+            for line in out.splitlines():
+                key, rx, tx = line.split("\t")
+                total, last = int(rx) + int(tx), wg_last.get((iface, key))
+                wg_last[(iface, key)] = total
+                if last is not None and key in names:  # 첫 관측은 기준점으로만 쓴다
+                    usage[names[key]] = usage.get(names[key], 0) + (total - last if total >= last else total)
+    return usage, ips
+
+def record(usage, ips):
+    for name, n in usage.items():
+        if n > 0: q("UPDATE users SET used=COALESCE(used,0)+? WHERE name=?", (int(n), name))
+    now = time.time()
+    for name, seen in ips.items():
+        for ip in seen:
+            link_ips.setdefault(name, {})[hashlib.sha256(salt + ip.encode()).hexdigest()] = now
+
+def detect_sharing():
+    """서로 다른 주소 3곳 이상에서 10분 넘게 동시에 쓰면 그 링크만 막는다."""
+    now = time.time()
+    for name in list(link_ips):
+        seen = link_ips[name] = {k: t for k, t in link_ips[name].items() if now - t < SEEN_SECONDS}
+        if len(seen) < SHARE_IPS:
+            link_since.pop(name, None)
+            if not seen: del link_ips[name]
+        elif now - link_since.setdefault(name, now) >= SHARE_SECONDS:
+            q("UPDATE users SET blocked=1, strikes=COALESCE(strikes,0)+1 WHERE name=? AND blocked=0", (name,))
+            q("INSERT INTO audit VALUES(?,?,?)", (int(now), "link-blocked", name))
+            del link_ips[name], link_since[name]
+
+def config_ok(path):
+    if not os.path.exists(XRAY_BIN): return True
+    return subprocess.run([XRAY_BIN, "run", "-test", "-c", path], capture_output=True).returncode == 0
+
 def sync_xray():
     """허용된 계정만 Xray에 반영한다. 직접 만든 기존 접속 정보는 그대로 둔다."""
     with lock:
@@ -140,14 +246,14 @@ def sync_xray():
         try: sync_wg()
         except Exception as e: print("wg sync failed:", e)
         cfg = json.load(open(XRAY))
-        rows = q("SELECT name, uuid FROM users WHERE active=1 AND expires>? AND device IS NOT NULL", (int(time.time()),))
+        users = allowed()
         changed = False
         for ib in cfg["inbounds"]:
             proto = ib.get("protocol", "vless")
             if proto not in ("vless", "hysteria", "shadowsocks"): continue
             st = ib["settings"]
-            new = [c for c in st["clients"] if not c.get("email", "").startswith("u:")]
-            for r in rows:
+            new = [c for c in st["clients"] if c.get("email", "")[:2] not in ("u:", "s:")]
+            for r in (u for u in users if u["device"]):
                 if proto == "hysteria":
                     auth = {"auth": r["uuid"]}
                 elif proto == "shadowsocks":
@@ -157,12 +263,20 @@ def sync_xray():
                 else:
                     auth = {"id": r["uuid"], "flow": "xtls-rprx-vision"}
                 new.append({**auth, "email": "u:" + r["name"]})
+            if proto == "vless" and ib.get("tag") != "cdn":  # 구독 링크 (외부 앱)
+                flow = {} if ib.get("streamSettings", {}).get("network") == "xhttp" else {"flow": "xtls-rprx-vision"}
+                new += [{"id": u["sub_uuid"], **flow, "email": "s:" + u["name"]} for u in users if u["sub_uuid"] and not u["blocked"]]
             changed = changed or new != st["clients"]
             st["clients"] = new
+        plain = json.dumps(cfg)
+        changed = add_stats(cfg) or changed
         if not changed:
             return
+        record(*collect())  # 다시 시작하면 집계가 0이 되므로 먼저 거둔다
         tmp = XRAY + ".new.json"
         with open(tmp, "w") as f: json.dump(cfg, f, indent=2)
+        if not config_ok(tmp):  # 집계 설정을 못 읽는 Xray면 집계만 빼고 계속 서비스한다
+            with open(tmp, "w") as f: f.write(plain)
         os.chmod(tmp, 0o644)
         os.replace(tmp, XRAY)
         subprocess.run(RELOAD.split(), check=True)
@@ -213,9 +327,47 @@ def node_users(req: Request):
     t = sha(req.headers.get("authorization", "").removeprefix("Bearer "))
     if not any(hmac.compare_digest(t, n.get("tokenHash", "")) for n in nodes()):
         raise HTTPException(401)
-    rows = q("SELECT rowid AS id, name, uuid FROM users WHERE active=1 AND expires>? AND device IS NOT NULL", (int(time.time()),))
+    users = allowed()
+    rows = [u for u in users if u["device"]]
     awg = bool(os.environ.get("AWG_SECRET"))
-    return {"users": [{"name": r["name"], "uuid": r["uuid"], **({"awgKey": awg_keys(r["uuid"])[1], "awgIp": awg_ip(r["id"]), "wgIp": wg_ip(r["id"])} if awg else {})} for r in rows]}
+    subs = [{"name": u["name"], "uuid": u["sub_uuid"]} for u in users if u["sub_uuid"] and not u["blocked"]]
+    return {"subs": subs, "users": [{"name": r["name"], "uuid": r["uuid"], **({"awgKey": awg_keys(r["uuid"])[1], "awgIp": awg_ip(r["id"]), "wgIp": wg_ip(r["id"])} if awg else {})} for r in rows]}
+
+class Usage(BaseModel):
+    usage: dict[str, int] = {}
+    ips: dict[str, list[str]] = {}
+
+@app.post("/api/node/usage")
+def node_usage(b: Usage, req: Request):
+    t = sha(req.headers.get("authorization", "").removeprefix("Bearer "))
+    if not any(hmac.compare_digest(t, n.get("tokenHash", "")) for n in nodes()):
+        raise HTTPException(401)
+    record(b.usage, b.ips)
+    return {"ok": True}
+
+# ---------- 구독 링크 ----------
+SUB_URL = os.environ.get("SUB_URL", "https://bluepine-note.duckdns.org:8443")
+
+def vless_links(user_uuid):
+    out = []
+    for s in [server_info()] + nodes():
+        common = f"encryption=none&security=reality&sni={s['sni']}&fp=chrome&pbk={s['publicKey']}&sid={s['shortId']}"
+        label = urllib.parse.quote("Bluepine " + s["name"])
+        out.append(f"vless://{user_uuid}@{s['address']}:{s['port']}?{common}&type=tcp&flow=xtls-rprx-vision#{label}")
+        if "xhttp" in s:
+            path = urllib.parse.quote(s["xhttp"]["path"], safe="")
+            out.append(f"vless://{user_uuid}@{s['address']}:{s['xhttp']['port']}?{common}&type=xhttp&path={path}#{label}%20XHTTP")
+    return out
+
+@app.get("/sub/{token}")
+def subscription(token: str):
+    rows = q("SELECT * FROM users WHERE sub=?", (token,))
+    if not rows: raise HTTPException(404)
+    u = rows[0]; usable(u)
+    if u["blocked"]: raise HTTPException(403, "Link blocked. Reissue it on My account.")
+    body = base64.b64encode("\n".join(vless_links(u["sub_uuid"])).encode()).decode()
+    return PlainTextResponse(body, headers={"Cache-Control": "no-store", "profile-title": "Bluepine",
+        "subscription-userinfo": f"upload=0; download={u['used'] or 0}; total={quota_gb(u) * GB}; expire={u['expires']}"})
 
 # ---------- 앱 API ----------
 class Login(BaseModel):
@@ -227,6 +379,7 @@ class Login(BaseModel):
 def usable(u):
     if not u["active"]: raise HTTPException(403, "Account suspended.")
     if u["expires"] <= time.time(): raise HTTPException(403, "Subscription expired.")
+    if over(u): raise HTTPException(403, "Data used up.")
 
 @app.post("/api/login")
 def login(b: Login, req: Request):
@@ -286,7 +439,8 @@ form{{display:inline}}</style>{body}""")
     return r
 
 # ---- 계좌이체 결제: 화면 캡처를 받고, 관리자가 통장을 확인한 뒤 승인한다 ----
-PLANS = {1: ("1개월", 8000, 30), 6: ("6개월", 35000, 180), 12: ("1년", 60000, 365)}  # 개월: (이름, 원, 일)
+PLANS = {1: ("1개월", 30), 6: ("6개월", 180), 12: ("1년", 365)}  # 개월: (이름, 일)
+PRICES = {50: {1: 4000, 6: 17500, 12: 30000}, 200: {1: 8000, 6: 35000, 12: 60000}, 500: {1: 14000, 6: 61000, 12: 105000}}  # 월 GB: {개월: 원}
 ADDON = {1: 3000, 6: 16000, 12: 30000}  # 기기 1대 추가 가격 (개월: 원)
 MAX_ADDON = 4
 MAX_IMAGE = 5_000_000
@@ -306,22 +460,25 @@ def suspicious(data):
     if any(m.lower() in low for m in EDIT_MARKS): out.append("편집 프로그램 흔적")
     return ", ".join(out)
 
-def product(months, addon):
-    name, won, _ = PLANS[months]
-    return (f"기기 {addon}대 추가 {name}", ADDON[months] * addon) if addon else (f"{name} 이용권", won)
+def product(months, addon, quota=200):
+    name = PLANS[months][0]
+    return (f"기기 {addon}대 추가 {name}", ADDON[months] * addon) if addon else (f"{name} 이용권 (월 {quota}GB)", PRICES[quota][months])
 
 def refund_amount(p):
     """결제 후 7일 이내는 전액, 그 뒤에는 안 쓴 날만큼."""
-    won, days, now = product(p["months"], p["addon"])[1], PLANS[p["months"]][2], int(time.time())
+    won, days, now = product(p["months"], p["addon"], p["quota"])[1], PLANS[p["months"]][1], int(time.time())
     if now - p["at"] <= 7 * 86400: return won
     used = min(days, max(0, -(-(now - (p["start"] or p["at"])) // 86400)))
     return won * (days - used) // days
 
 def pay_page(notice="", status=200, who="", addon=0):
     account = setting("payinfo")
-    plans = "".join(f"<option value={m}>{n} (이용권 {won:,}원 · 기기 추가 1대당 {ADDON[m]:,}원)" for m, (n, won, _) in PLANS.items())
+    if addon:
+        plans = "".join(f"<option value=200:{m}>{n} (1대당 {ADDON[m]:,}원)" for m, (n, _) in PLANS.items())
+    else:
+        plans = "".join(f"<option value={g}:{m}{' selected' if (g, m) == (200, 1) else ''}>월 {g}GB · {PLANS[m][0]} {won:,}원" for g, p in PRICES.items() for m, won in p.items())
     kinds = "".join(f"<option value={i}{' selected' if i == addon else ''}>" + (f"기기 {i}대 추가" if i else "이용권 (기기 1대)") for i in range(MAX_ADDON + 1))
-    form = f"""<p>받는 계좌<br><b>{html.escape(account)}</b></p><form method=post action=/pay enctype=multipart/form-data><select name=addon>{kinds}</select><select name=months>{plans}</select><input name=name placeholder="Bluepine ID" value="{html.escape(who)}" required maxlength=32>
+    form = f"""<p>받는 계좌<br><b>{html.escape(account)}</b></p><form method=post action=/pay enctype=multipart/form-data><select name=addon onchange="location='/pay?addon='+this.value">{kinds}</select><select name=plan>{plans}</select><input name=name placeholder="Bluepine ID" value="{html.escape(who)}" required maxlength=32>
 <input name=password type=password placeholder="비밀번호" required maxlength=128><input name=depositor placeholder="입금자 이름" required maxlength=30>
 <p>이체 완료 화면 캡처 (PNG/JPG, 5MB까지)</p><input name=shot type=file accept="image/png,image/jpeg" required><button>보내기</button></form>
 <small>관리자가 입금을 확인하면 이용 기간이 늘어나요. 캡처는 확인 후 삭제해요. 계좌번호는 가리고 올려도 돼요.</small>""" if account else "<p>결제는 준비 중이에요.</p>"
@@ -337,7 +494,7 @@ def pay_get(req: Request, addon: int = 0):
     return pay_page(who=s["name"] if s else "", addon=addon)
 
 @app.post("/pay")
-def pay(req: Request, name: str = Form("", max_length=32), password: str = Form("", max_length=128), depositor: str = Form("", max_length=30), months: int = Form(1), addon: int = Form(0), shot: UploadFile = File(...)):
+def pay(req: Request, name: str = Form("", max_length=32), password: str = Form("", max_length=128), depositor: str = Form("", max_length=30), months: int = Form(1), addon: int = Form(0), plan: str = Form("", max_length=12), quota: int = Form(200), shot: UploadFile = File(...)):
     def fail(text): return pay_page(f"<p style=color:#FF8A8A>{text}</p>", 400)
     if not setting("payinfo"): return fail("결제는 준비 중이에요.")
     key = (req.headers.get("x-client-ip") or req.client.host, name)
@@ -349,7 +506,10 @@ def pay(req: Request, name: str = Form("", max_length=32), password: str = Form(
     except Exception:
         fails.setdefault(key, []).append(time.time())
         return fail("아이디 또는 비밀번호가 틀렸어요.")
-    if months not in PLANS or not 0 <= addon <= MAX_ADDON: return fail("이용권을 골라 주세요.")
+    if plan:
+        try: quota, months = map(int, plan.split(":"))
+        except ValueError: return fail("이용권을 골라 주세요.")
+    if months not in PLANS or quota not in PRICES or not 0 <= addon <= MAX_ADDON: return fail("이용권을 골라 주세요.")
     if addon and (rows[0]["trial"] or rows[0]["expires"] <= time.time()): return fail("기기 추가는 유료 이용권을 쓰는 중에만 살 수 있어요.")
     if not depositor.strip(): return fail("입금자 이름을 적어 주세요.")
     if q("SELECT 1 FROM payments WHERE name=? AND status='pending'", (name,)): return fail("이미 확인을 기다리는 결제가 있어요.")
@@ -359,7 +519,7 @@ def pay(req: Request, name: str = Form("", max_length=32), password: str = Form(
     if not (data.startswith(b"\x89PNG\r\n\x1a\n") or data.startswith(b"\xff\xd8\xff")): return fail("PNG나 JPG 화면 캡처만 올릴 수 있어요.")
     digest = hashlib.sha256(data).hexdigest()
     try:
-        q("INSERT INTO payments(name,depositor,at,hash,warn,months,addon) VALUES(?,?,?,?,?,?,?)", (name, depositor.strip(), int(time.time()), digest, suspicious(data), months, addon))
+        q("INSERT INTO payments(name,depositor,at,hash,warn,months,addon,quota) VALUES(?,?,?,?,?,?,?,?)", (name, depositor.strip(), int(time.time()), digest, suspicious(data), months, addon, quota))
     except sqlite3.IntegrityError:
         return fail("이미 사용한 캡처예요.")
     os.makedirs(receipts(), mode=0o700, exist_ok=True)
@@ -382,11 +542,12 @@ def payment(req: Request, csrf: str = Form(...), pid: int = Form(...), action: s
     if refund and action in ("refunded", "deny"):
         p = refund[0]
         if action == "refunded":
-            days = PLANS[p["months"]][2] * 86400
+            days = PLANS[p["months"]][1] * 86400
             if p["addon"]:
                 q("DELETE FROM addons WHERE rowid=(SELECT rowid FROM addons WHERE name=? AND count=? ORDER BY until DESC LIMIT 1)", (p["name"], p["addon"]))
             else:
                 q("UPDATE users SET expires=max(?, expires-?) WHERE name=?", (int(time.time()), days, p["name"]))
+                q("DELETE FROM quotas WHERE pid=?", (p["id"],))
         q("UPDATE payments SET status=? WHERE id=?", ("refunded" if action == "refunded" else "approve", pid))
         q("INSERT INTO audit VALUES(?,?,?)", (int(time.time()), "payment-" + action, p["name"]))
         for u in q("SELECT * FROM users WHERE name=?", (p["name"],)): enforce_limit(u)
@@ -401,9 +562,16 @@ def payment(req: Request, csrf: str = Form(...), pid: int = Form(...), action: s
         start = now if p["addon"] else max(now, q("SELECT expires FROM users WHERE name=?", (p["name"],))[0]["expires"])
         q("UPDATE payments SET start=? WHERE id=?", (start, pid))
         if p["addon"]:
-            q("INSERT INTO addons VALUES(?,?,?)", (p["name"], p["addon"], int(time.time()) + PLANS[p["months"]][2] * 86400))
+            q("INSERT INTO addons VALUES(?,?,?)", (p["name"], p["addon"], int(time.time()) + PLANS[p["months"]][1] * 86400))
         else:
-            q("UPDATE users SET expires=max(expires,?)+?, trial=0 WHERE name=?", (int(time.time()), PLANS[p["months"]][2] * 86400, p["name"]))
+            u = q("SELECT * FROM users WHERE name=?", (p["name"],))[0]
+            days = PLANS[p["months"]][1] * 86400
+            # 체험·만료·데이터 소진 상태면 지금부터 새로 시작한다. 더 큰 한도는 산 기간만큼 바로 적용한다.
+            fresh = u["trial"] or u["expires"] <= now or over(u)
+            begin = now if fresh or p["quota"] > quota_gb(u) else start
+            if fresh: q("UPDATE users SET used=0, period=? WHERE name=?", (now, p["name"]))
+            q("INSERT INTO quotas VALUES(?,?,?,?,?)", (p["name"], begin, begin + days, p["quota"], pid))
+            q("UPDATE users SET expires=max(expires,?)+?, trial=0 WHERE name=?", (int(time.time()), PLANS[p["months"]][1] * 86400, p["name"]))
     q("UPDATE payments SET status=? WHERE id=?", (action, pid))
     q("INSERT INTO audit VALUES(?,?,?)", (int(time.time()), "payment-" + action, p["name"]))
     try: os.remove(os.path.join(receipts(), p["hash"]))
@@ -422,10 +590,10 @@ def admin_payments(tok):
     for p in q("SELECT * FROM payments WHERE status='pending' ORDER BY at"):
         warn = f"<br><b style=color:red>주의: {p['warn']}</b>" if p["warn"] else ""
         btn = "".join(f"<form method=post action=/admin/payment onsubmit=\"return confirm('{t}할까요?')\">{tok}<input type=hidden name=pid value={p['id']}><button name=action value={a}>{t}</button></form> " for a, t in [("approve", "승인"), ("reject", "거절")])
-        out += f"<div class=u><b>{html.escape(p['name'])}</b> · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'])[0]} {product(p['months'], p['addon'])[1]:,}원<br>{time.strftime('%Y-%m-%d %H:%M', time.gmtime(p['at'] + 32400))} · <a href=/admin/receipt/{p['id']} target=_blank>캡처 보기</a>{warn}<br><b>통장에서 입금을 확인한 뒤 승인하세요.</b><br>{btn}</div>"
+        out += f"<div class=u><b>{html.escape(p['name'])}</b> · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'], p['quota'])[0]} {product(p['months'], p['addon'], p['quota'])[1]:,}원<br>{time.strftime('%Y-%m-%d %H:%M', time.gmtime(p['at'] + 32400))} · <a href=/admin/receipt/{p['id']} target=_blank>캡처 보기</a>{warn}<br><b>통장에서 입금을 확인한 뒤 승인하세요.</b><br>{btn}</div>"
     for p in q("SELECT * FROM payments WHERE status='refund_req' ORDER BY at"):
         btn = "".join(f"<form method=post action=/admin/payment onsubmit=\"return confirm('{t}할까요?')\">{tok}<input type=hidden name=pid value={p['id']}><button name=action value={a}>{t}</button></form> " for a, t in [("refunded", "환불 완료"), ("deny", "환불 거절")])
-        out += f"<div class=u><b>환불 신청</b> · {html.escape(p['name'])} · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'])[0]}<br>돌려줄 금액(오늘 기준) <b>{refund_amount(p):,}원</b><br>연락처: {html.escape(p['contact'] or '')}<br>돈을 보낸 뒤 '환불 완료'를 누르세요.<br>{btn}</div>"
+        out += f"<div class=u><b>환불 신청</b> · {html.escape(p['name'])} · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'], p['quota'])[0]}<br>돌려줄 금액(오늘 기준) <b>{refund_amount(p):,}원</b><br>연락처: {html.escape(p['contact'] or '')}<br>돈을 보낸 뒤 '환불 완료'를 누르세요.<br>{btn}</div>"
     return out
 
 @app.get("/admin")
@@ -449,7 +617,7 @@ def dashboard(s, notice=""):
         limitf = f"<form method=post action=/admin/do>{tok}<input type=hidden name=name value='{n}'><select name=limit>{opts}</select> <button name=action value=set_limit>기기 수 변경</button></form>"
         dele = f"<form method=post action=/admin/do onsubmit=\"return confirm('삭제할까요?')\">{tok}<input type=hidden name=name value='{n}'><button name=action value=delete>삭제</button></form>"
         pwf = f"<form method=post action=/admin/do>{tok}<input type=hidden name=name value='{n}'><input name=password placeholder='새 비밀번호(비우면 자동)' minlength=8 maxlength=128> <button name=action value=reset_pw>비번 변경</button></form>"
-        out += f"<div class=u><b>{n}</b> · {state}<br>만료 {time.strftime('%Y-%m-%d %H:%M', time.gmtime(u['expires'] + 32400))} · 기기 {used}/{device_limit(u)}대<br>{btn}{dele}<br>{limitf}<br>{pwf}</div>"
+        out += f"<div class=u><b>{n}</b> · {state}<br>만료 {time.strftime('%Y-%m-%d %H:%M', time.gmtime(u['expires'] + 32400))} · 기기 {used}/{device_limit(u)}대<br>데이터 {(u['used'] or 0) / GB:.1f} / {quota_gb(u)}GB{' · <b style=color:red>구독 링크 차단됨</b>' if u['blocked'] else ''}{f" · 돌려쓰기 감지 {u['strikes']}회" if u['strikes'] else ''}<br>{btn}{dele}<br>{limitf}<br>{pwf}</div>"
     out += f"<h3>관리자 비밀번호 변경</h3><form method=post action=/admin/password>{tok}<input type=password name=old placeholder='현재 비밀번호' required> <input type=password name=new placeholder='새 비밀번호(12자 이상)' minlength=12 maxlength=128 required> <button>변경</button></form><br>"
     return page(out + f"<form method=post action=/admin/logout>{tok}<button>로그아웃</button></form>")
 
@@ -512,12 +680,13 @@ def do(req: Request, csrf: str = Form(...), name: str = Form(...), action: str =
         if password and len(password) < 8: return dashboard(s, "<p>비밀번호는 8자 이상이어야 합니다.</p>")
         pw = password or secrets.token_urlsafe(9)
         q("DELETE FROM devices WHERE name=?", (name,))
-        q("UPDATE users SET pw=?, token=NULL, uuid=? WHERE name=?", (ph.hash(pw), str(uuid.uuid4()), name))
+        q("UPDATE users SET pw=?, token=NULL, uuid=?, sub=NULL, sub_uuid=NULL WHERE name=?", (ph.hash(pw), str(uuid.uuid4()), name))
         q("DELETE FROM web WHERE name=?", (name,))
     elif action == "delete":
         q("DELETE FROM users WHERE name=?", (name,))
         q("DELETE FROM devices WHERE name=?", (name,))
         q("DELETE FROM addons WHERE name=?", (name,))
+        q("DELETE FROM quotas WHERE name=?", (name,))
         q("DELETE FROM web WHERE name=?", (name,))
     else:
         raise HTTPException(400)
@@ -600,6 +769,16 @@ def web_login_post(req: Request, name: str = Form("", max_length=32), password: 
 
 def day(t): return time.strftime("%Y-%m-%d", time.gmtime(t + 32400))
 
+def sub_card(u, tok):
+    """v2rayNG, Hiddify 같은 외부 앱(아이폰 포함)에 넣는 주소."""
+    if u["trial"] or u["expires"] <= time.time(): return "<p><small>유료 이용권을 쓰는 중에 만들 수 있어요.</small></p>"
+    # 중계 서버가 허용한 주소(/me/remove)를 같이 쓴다
+    def button(text): return f"<form method=post action=/me/remove>{tok}<input type=hidden name=device value=sub-link><button class=full>{text}</button></form>"
+    note = "<small>Hiddify·v2rayNG 같은 앱에 넣어 쓰세요. 다른 사람과 나눠 쓰면 링크가 차단돼요. 재발급하면 예전 링크는 끊겨요.</small>"
+    if not u["sub"]: return note + button("링크 만들기")
+    warn = "<p class=err>여러 곳에서 동시에 써서 링크가 차단됐어요. 재발급해 주세요.</p>" if u["blocked"] else ""
+    return f"{warn}<input readonly value='{SUB_URL}/sub/{u['sub']}' onclick=this.select()>{note}{button('재발급')}"
+
 def me_page(s, notice=""):
     now = int(time.time())
     u = q("SELECT * FROM users WHERE name=?", (s["name"],))[0]
@@ -613,11 +792,13 @@ def me_page(s, notice=""):
     def refund_form(p):
         if p["status"] != "approve": return ""
         return f"<details><summary>환불 신청 (지금 약 {refund_amount(p):,}원)</summary><form method=post action=/me/refund>{tok}<input type=hidden name=pid value={p['id']}><input name=contact placeholder='연락받을 이메일 또는 카톡 ID' required maxlength=60><button class=full>신청하기</button></form></details>"
-    pays = "".join(f"<div class=row><div><b>{product(p['months'], p['addon'])[0]}</b><small>{day(p['at'])} · {product(p['months'], p['addon'])[1]:,}원</small></div><span>{states.get(p['status'], p['status'])}</span></div>{refund_form(p)}" for p in q("SELECT * FROM payments WHERE name=? ORDER BY at DESC LIMIT 10", (u["name"],))) or "<p><small>결제 내역이 없어요.</small></p>"
+    pays = "".join(f"<div class=row><div><b>{product(p['months'], p['addon'], p['quota'])[0]}</b><small>{day(p['at'])} · {product(p['months'], p['addon'], p['quota'])[1]:,}원</small></div><span>{states.get(p['status'], p['status'])}</span></div>{refund_form(p)}" for p in q("SELECT * FROM payments WHERE name=? ORDER BY at DESC LIMIT 10", (u["name"],))) or "<p><small>결제 내역이 없어요.</small></p>"
     prices = " · ".join(f"{PLANS[m][0]} {won:,}원" for m, won in ADDON.items())
     add = "<a class='btn full' style=text-align:center href='/pay?addon=1'>기기 추가하기</a>" if not u["trial"] and u["expires"] > now else "<p><small>유료 이용권을 쓰는 중에 살 수 있어요.</small></p>"
     return account_page(f"""<h1>{html.escape(u['name'])}님</h1>{notice}
 <div class=card><small>{state} · {day(u['expires'])}까지</small><div class=big>{left}일 남음</div><a class='btn full' style=text-align:center href=/pay>이용 기간 연장</a></div>
+<div class=card><h2>이번 달 데이터</h2><div class=big>{(u['used'] or 0) / GB:.1f} / {quota_gb(u)}GB</div><small>{day((u['period'] or now) + MONTH)}에 새로 채워져요.</small></div>
+<div class=card><h2>구독 링크</h2>{sub_card(u, tok)}</div>
 <div class=card><h2>로그인한 기기 {len(devices)} / {device_limit(u)}대</h2>{rows}<form method=post action=/me/logout-all>{tok}<button class='sub full'>모든 기기 로그아웃</button></form></div>
 <div class=card><h2>기기 추가</h2><small>1대당 {prices}</small>{extra}{add}</div>
 <div class=card><h2>앱 받기</h2><a href=/download/bluepine.apk>Android</a> · <a href=/download/bluepine-windows.zip>Windows</a></div>
@@ -640,7 +821,13 @@ def me_do(action: str, req: Request, csrf: str = Form(""), device: str = Form(""
         q("DELETE FROM web WHERE sid=?", (s["sid"],))
         r = RedirectResponse("/login", 303); r.delete_cookie("uid")
         return r
-    if action == "remove":
+    if action == "remove" and device == "sub-link":
+        u = q("SELECT * FROM users WHERE name=?", (name,))[0]
+        if u["trial"] or not u["active"] or u["expires"] <= time.time(): return me_page(s, "<p class=err>유료 이용권을 쓰는 중에만 만들 수 있어요.</p>")
+        q("UPDATE users SET sub=?, sub_uuid=?, blocked=0 WHERE name=?", (secrets.token_urlsafe(24), str(uuid.uuid4()), name))
+        link_ips.pop(name, None); link_since.pop(name, None)
+        msg = "구독 링크를 새로 만들었어요."
+    elif action == "remove":
         q("DELETE FROM devices WHERE name=? AND device=?", (name, device))
         if not q("SELECT 1 FROM devices WHERE name=?", (name,)): q("UPDATE users SET uuid=? WHERE name=?", (str(uuid.uuid4()), name))
         msg = "기기를 로그아웃했어요."
@@ -656,7 +843,7 @@ def me_do(action: str, req: Request, csrf: str = Form(""), device: str = Form(""
     elif action == "password":
         if len(new) < 8: return me_page(s, "<p class=err>새 비밀번호는 8자 이상이에요.</p>")
         if not check_password(req, name, old): return me_page(s, "<p class=err>현재 비밀번호가 틀렸어요.</p>")
-        q("UPDATE users SET pw=?, uuid=? WHERE name=?", (ph.hash(new), str(uuid.uuid4()), name))
+        q("UPDATE users SET pw=?, uuid=?, sub=NULL, sub_uuid=NULL WHERE name=?", (ph.hash(new), str(uuid.uuid4()), name))
         q("DELETE FROM devices WHERE name=?", (name,))
         q("DELETE FROM web WHERE name=? AND sid<>?", (name, s["sid"]))
         msg = "비밀번호를 바꿨어요. 앱에서 다시 로그인해 주세요."
@@ -668,6 +855,9 @@ def me_do(action: str, req: Request, csrf: str = Form(""), device: str = Form(""
 def expire_loop():
     while True:
         try:
+            record(*collect())
+            detect_sharing()
+            roll_periods()
             for u in q("SELECT * FROM users"): enforce_limit(u)
             sync_xray()
         except Exception as e: print("sync failed:", e)
@@ -778,12 +968,12 @@ def privacy():
     mail = f"<a href=mailto:{html.escape(CONTACT)}>{html.escape(CONTACT)}</a>" if CONTACT else "(연락처 준비 중)"
     return account_page(f"""<h1>개인정보처리방침</h1>
 <div class=card><h2>모으는 정보</h2><p>아이디, 비밀번호(복원할 수 없게 변환해 저장), 기기 식별값(변환해 저장), 기기 모델명, 마지막 사용 시각, 이용 기간.<br>결제할 때: 입금자 이름, 결제 내역, 이체 화면 캡처, 환불 신청 시 연락처.</p></div>
-<div class=card><h2>VPN 통신</h2><p>VPN 서버의 접속 기록과 오류 기록을 끄고 운영합니다. 방문한 사이트와 통신 내용을 저장하지 않으며, 통신 데이터를 판매하거나 광고에 쓰거나 제3자에게 주지 않습니다.<br>연결에 필요한 접속 정보는 서버 메모리에 잠시 남을 수 있고, 앱·웹 서버에 접속할 때의 IP 주소는 보안과 장애 확인을 위한 서버 기록에 남을 수 있습니다.</p></div>
+<div class=card><h2>VPN 통신</h2><p>VPN 서버의 접속 기록과 오류 기록을 끄고 운영합니다. 방문한 사이트와 통신 내용을 저장하지 않으며, 통신 데이터를 판매하거나 광고에 쓰거나 제3자에게 주지 않습니다.<br>데이터 한도를 적용하려고 계정별 사용량(바이트 수)을 저장합니다. 구독 링크를 돌려쓰는지 확인할 때만 접속 IP 주소를 쓰며, 서버 메모리에서 잠깐 비교하고 저장하지 않습니다.<br>연결에 필요한 접속 정보는 서버 메모리에 잠시 남을 수 있고, 앱·웹 서버에 접속할 때의 IP 주소는 보안과 장애 확인을 위한 서버 기록에 남을 수 있습니다.</p></div>
 <div class=card><h2>외부 서비스</h2><p>서버는 Amazon Web Services를 이용합니다. 앱에서 유출 확인을 켜면 입력한 이메일이 XposedOrNot에 전송됩니다(끄면 전송하지 않습니다). 연결 속도를 시험할 때 Google의 확인 주소에 접속합니다.</p></div>
 <div class=card><h2>보관과 삭제</h2><p>이체 화면 캡처는 승인하거나 거절하면 삭제합니다. 계정을 삭제하면 계정·기기 정보를 지웁니다. 결제 내역, 관리 작업 기록(아이디와 시각), 무료 체험 중복 확인용 기기 식별값은 남습니다.</p></div>
 <div class=card><h2>삭제 요청과 문의</h2><p>{mail}</p></div>
-<div class=card><h2>Summary in English</h2><p>We store your account ID, a password hash, a hashed device identifier, device model, last-use time and payment records. VPN access and error logs are turned off; we do not store the sites you visit or your traffic, and we do not sell or share it. The optional leak check sends your email to XposedOrNot.</p></div>
-<small>시행일 2026-12-29</small>""")
+<div class=card><h2>Summary in English</h2><p>We store your account ID, a password hash, a hashed device identifier, device model, last-use time and payment records. VPN access and error logs are turned off; we do not store the sites you visit or your traffic, and we do not sell or share it. We count the bytes each account uses for data limits. Connecting IP addresses are used to detect shared subscription links, only in memory, and are not stored. The optional leak check sends your email to XposedOrNot.</p></div>
+<small>시행일 2026-12-30</small>""")
 
 @app.get("/get")
 def get_page_route():
@@ -862,10 +1052,10 @@ def get_page(notice="", status=200):
     def plan(en, ko, price_en, price_ko, note_en, note_ko, href, act_en, act_ko, badge="", hot=""):
         tag = f"<em>{badge}</em>" if badge else ""
         return f"<div class='plan {hot}'>{tag}<b>{L(en, ko)}</b><strong>{L(price_en, price_ko)}</strong><p>{L(note_en, note_ko)}</p><a href={href}>{L(act_en, act_ko)}</a></div>"
-    plans = (plan("Free trial", "무료 체험", "KRW 0", "0원", "7 days · 1 device", "7일 · 기기 1대", "#signup", "Start", "시작하기")
-        + plan("1 month", "1개월", "KRW 8,000", "8,000원", "KRW 8,000 / month", "월 8,000원", "/pay", "Pay", "결제하기")
-        + plan("6 months", "6개월", "KRW 35,000", "35,000원", "About KRW 5,833 / month", "월 약 5,833원", "/pay", "Pay", "결제하기", L("27% off", "27% 할인"))
-        + plan("1 year", "1년", "KRW 60,000", "60,000원", "KRW 5,000 / month", "월 5,000원", "/pay", "Pay", "결제하기", L("37% off", "37% 할인"), "hot"))
+    plans = (plan("Free trial", "무료 체험", "KRW 0", "0원", "7 days · 1 device · 20GB", "7일 · 기기 1대 · 20GB", "#signup", "Start", "시작하기")
+        + plan("1 month", "1개월", "From KRW 4,000", "4,000원부터", "50GB a month", "월 50GB 기준", "/pay", "Pay", "결제하기")
+        + plan("6 months", "6개월", "From KRW 17,500", "17,500원부터", "50GB a month", "월 50GB 기준", "/pay", "Pay", "결제하기", L("27% off", "27% 할인"))
+        + plan("1 year", "1년", "From KRW 30,000", "30,000원부터", "50GB a month", "월 50GB 기준", "/pay", "Pay", "결제하기", L("37% off", "37% 할인"), "hot"))
     notices = "".join(f"<li><span>{L(a, b)}</span><time>{d}</time></li>" for a, b, d in [
         ("Bluepine is in testing", "블루파인은 시험 운영 중이에요", "2026.12.24"),
         ("7-day free trial is open", "7일 무료 체험을 시작했어요", "2026.12.24")])
@@ -884,7 +1074,7 @@ def get_page(notice="", status=200):
 <div class=phone aria-hidden=true>{MASCOT}<b>{L("Connected", "연결됨")}</b><small>🇯🇵 {L("Japan · Tokyo", "일본 · 도쿄")}</small><div class=sw></div></div></section>
 <section class=wrap id=why><h2>{L("Why Bluepine?", "왜 블루파인?")}</h2><div class=cards>{cards}</div>
 <div class=steps>{steps}</div></section>
-<section class="wrap" id=price><h2>{L("Choose a plan", "이용권 선택")}</h2><p class=lead>{L("Pay by Korean bank transfer. Time is added after we confirm it.", "계좌이체로 결제하면 입금 확인 후 기간이 늘어나요.")}</p><div class=plans>{plans}</div></section>
+<section class="wrap" id=price><h2>{L("Choose a plan", "이용권 선택")}</h2><p class=lead>{L("Pay by Korean bank transfer. Time is added after we confirm it.", "계좌이체로 결제하면 입금 확인 후 기간이 늘어나요.")}</p><div class=plans>{plans}</div><table style="width:100%;margin-top:18px;text-align:center;border-collapse:collapse"><tr><th>{L("Data / month", "월 데이터")}</th><th>{L("1 month", "1개월")}</th><th>{L("6 months", "6개월")}</th><th>{L("1 year", "1년")}</th></tr>{"".join(f"<tr><td style=padding:8px><b>{g}GB</b></td>" + "".join(f"<td>{w:,}{L(' KRW', '원')}</td>" for w in p.values()) + "</tr>" for g, p in PRICES.items())}</table></section>
 <section class=wrap id=refund><h2>{L("Refunds", "환불 안내")}</h2><div class=refund><p><b>{L("Within 7 days of payment", "결제 후 7일 이내")}</b><span>{L("Full refund", "전액 환불")}</span></p><p><b>{L("After 7 days", "7일이 지나면")}</b><span>{L("Unused days refunded", "안 쓴 기간만큼 환불")}</span></p><p><b>{L("How", "신청 방법")}</b><span><a href=/login>{L("My account &gt; Payments", "내 계정 &gt; 결제 내역")}</a></span></p></div></section>
 <section class=band id=signup><div class="wrap split"><div><h2>{L("Try it free for 7 days", "7일 무료로 써 보세요")}</h2><p>{L("Make an ID, download the app, and log in. No payment info needed.", "아이디를 만들고 앱을 받아 로그인하면 끝이에요. 결제 정보는 필요 없어요.")}</p></div>
 <form method=post action=/signup><input name=name aria-label=ID placeholder="ID (3-20, A-Z 0-9)" pattern="[A-Za-z0-9_-]{{3,20}}" autocomplete=username required>

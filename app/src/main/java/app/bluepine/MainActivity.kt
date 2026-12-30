@@ -48,6 +48,7 @@ class MainActivity : Activity() {
         "Wrong ID or password." to "ID 또는 비밀번호가 맞지 않습니다.",
         "Account suspended." to "정지된 계정입니다.",
         "Subscription expired." to "이용 기간이 끝났습니다.",
+        "Data used up." to "이번 달 데이터를 다 썼습니다.",
         "This account is registered to another device." to "다른 기기에 등록된 계정입니다.",
         "Too many attempts. Try again in 10 minutes." to "시도가 너무 많습니다. 10분 뒤에 다시 하세요.",
         "This device already used a free trial." to "이 기기는 이미 무료 체험을 사용했습니다.",
