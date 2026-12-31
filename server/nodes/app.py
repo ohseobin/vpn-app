@@ -763,9 +763,16 @@ def admin(req: Request, msg: str = ""):
 <input name=password type=password placeholder=비밀번호 required><br><button>로그인</button></form>""")
     return dashboard(s)
 
+def quota_options(current):
+    """관리자가 고르는 월 데이터양. 0은 무제한, auto는 산 요금제대로."""
+    choices = [("auto", "요금제대로")] + [(str(g), f"{g}GB") for g in (10, 20, 50, 100, 200, 500, 1000)] + [("0", "무제한")]
+    now = "auto" if current is None else str(current)
+    if now not in dict(choices): choices.insert(1, (now, f"{now}GB"))
+    return "".join(f"<option value={v}{' selected' if v == now else ''}>{t}" for v, t in choices)
+
 def dashboard(s, notice=""):
     tok = f"<input type=hidden name=csrf value={s['csrf']}>"
-    out = f"{admin_payments(tok)}<h2>계정 관리</h2>{notice}<form method=post action=/admin/create>{tok}<input name=name placeholder='새 ID(영문,숫자)' pattern='[A-Za-z0-9_-]{{3,32}}' required> <select name=days><option value=7>7일<option value=30>30일</select> <input name=password placeholder='비밀번호(비우면 자동)' minlength=8 maxlength=128> <button>계정 만들기</button></form>"
+    out = f"{admin_payments(tok)}<h2>계정 관리</h2>{notice}<form method=post action=/admin/create>{tok}<input name=name placeholder='새 ID(영문,숫자)' pattern='[A-Za-z0-9_-]{{3,32}}' required> <select name=days><option value=7>7일<option value=30>30일</select> <select name=gb>{quota_options(None)}</select> <input name=password placeholder='비밀번호(비우면 자동)' minlength=8 maxlength=128> <button>계정 만들기</button></form>"
     for u in q("SELECT * FROM users ORDER BY name"):
         n = html.escape(u["name"])
         state = "정지" if not u["active"] else "만료" if u["expires"] <= time.time() else "사용 중"
@@ -776,7 +783,7 @@ def dashboard(s, notice=""):
         limitf = f"<form method=post action=/admin/do>{tok}<input type=hidden name=name value='{n}'><select name=limit>{opts}</select> <button name=action value=set_limit>기기 수 변경</button></form>"
         dele = f"<form method=post action=/admin/do onsubmit=\"return confirm('삭제할까요?')\">{tok}<input type=hidden name=name value='{n}'><button name=action value=delete>삭제</button></form>"
         pwf = f"<form method=post action=/admin/do>{tok}<input type=hidden name=name value='{n}'><input name=password placeholder='새 비밀번호(비우면 자동)' minlength=8 maxlength=128> <button name=action value=reset_pw>비번 변경</button></form>"
-        quotaf = f"<form method=post action=/admin/do>{tok}<input type=hidden name=name value='{n}'><input name=gb type=number min=1 max=100000 placeholder='월 GB' style=width:110px> <button name=action value=set_quota>용량 변경</button> <button name=action value=unlimited>무제한</button> <button name=action value=auto_quota>요금제대로</button> <button name=action value=reset_used>사용량 0으로</button></form>"
+        quotaf = f"<form method=post action=/admin/do>{tok}<input type=hidden name=name value='{n}'><select name=gb>{quota_options(u['quota_set'])}</select> <button name=action value=set_quota>데이터양 저장</button> <button name=action value=reset_used>사용량 0으로</button></form>"
         out += f"<div class=u><b>{n}</b> · {state}<br>만료 {time.strftime('%Y-%m-%d %H:%M', time.gmtime(u['expires'] + 32400))} · 기기 {used}/{device_limit(u)}대<br>데이터 {usage_text(u)}{' (관리자 지정)' if u['quota_set'] is not None else ''}{' · <b style=color:red>구독 링크 차단됨</b>' if u['blocked'] else ''}{f" · 돌려쓰기 감지 {u['strikes']}회" if u['strikes'] else ''}<br>{btn}{dele}<br>{limitf}<br>{quotaf}<br>{pwf}</div>"
     out += f"<h3>관리자 비밀번호 변경</h3><form method=post action=/admin/password>{tok}<input type=password name=old placeholder='현재 비밀번호' required> <input type=password name=new placeholder='새 비밀번호(12자 이상)' minlength=12 maxlength=128 required> <button>변경</button></form><br>"
     return page(out + f"<form method=post action=/admin/logout>{tok}<button>로그아웃</button></form>")
@@ -812,12 +819,14 @@ def show_pw(s, name, pw):
     return dashboard(s, f"<p class=u>ID <b>{html.escape(name)}</b> / 비밀번호 <b>{html.escape(pw)}</b><br>지금만 보입니다.</p>")
 
 @app.post("/admin/create")
-def create(req: Request, csrf: str = Form(...), name: str = Form(..., pattern="^[A-Za-z0-9_-]{3,32}$"), days: int = Form(..., ge=1, le=365), password: str = Form("", max_length=128)):
+def create(req: Request, csrf: str = Form(...), name: str = Form(..., pattern="^[A-Za-z0-9_-]{3,32}$"), days: int = Form(..., ge=1, le=365), password: str = Form("", max_length=128), gb: str = Form("auto", max_length=6)):
     s = checked(req, csrf)
+    if gb != "auto" and not (gb.isdigit() and int(gb) <= 100000): return dashboard(s, "<p>데이터양을 다시 골라 주세요.</p>")
     if name_taken(name): return dashboard(s, "<p>이미 있거나 결제 내역이 남은 ID입니다.</p>")
     if password and len(password) < 8: return dashboard(s, "<p>비밀번호는 8자 이상이어야 합니다.</p>")
     pw = password or secrets.token_urlsafe(9)
     q("INSERT INTO users(name,pw,uuid,expires) VALUES(?,?,?,?)", (name, ph.hash(pw), str(uuid.uuid4()), int(time.time()) + days * 86400))
+    q("UPDATE users SET quota_set=? WHERE name=?", (None if gb == "auto" else int(gb), name))
     q("INSERT INTO audit VALUES(?,?,?)", (int(time.time()), "create", name))
     return show_pw(s, name, pw)
 
@@ -837,8 +846,8 @@ def do(req: Request, csrf: str = Form(...), name: str = Form(...), action: str =
         q("UPDATE users SET max_devices=? WHERE name=?", (limit, name))
         for u in q("SELECT * FROM users WHERE name=?", (name,)): enforce_limit(u)
     elif action == "set_quota":
-        if not (gb.isdigit() and 1 <= int(gb) <= 100000): return dashboard(s, "<p>용량은 1~100000GB 숫자로 적어 주세요.</p>")
-        q("UPDATE users SET quota_set=? WHERE name=?", (int(gb), name))
+        if gb != "auto" and not (gb.isdigit() and int(gb) <= 100000): return dashboard(s, "<p>데이터양을 다시 골라 주세요.</p>")
+        q("UPDATE users SET quota_set=? WHERE name=?", (None if gb == "auto" else int(gb), name))
     elif action == "unlimited":
         q("UPDATE users SET quota_set=0 WHERE name=?", (name,))
     elif action == "auto_quota":
