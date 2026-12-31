@@ -30,9 +30,9 @@ SITE_ZH = {
  "One button": "一个按钮", "No settings to learn.": "无需任何设置。", "Another way when blocked": "被封锁时换条路", "Over 10 connection methods, switched automatically.": "10多种连接方式自动切换。",
  "No auto-billing": "不自动扣费", "You pay only when you choose to.": "只在您想付费时付费。", "Leak check": "泄露检查", "See if your email is in known leaks.": "在应用中检查邮箱是否泄露。",
  "Make an ID": "注册账号", "Press the cloud": "点击云朵", "Free trial": "免费试用", "KRW 0": "0韩元", "7 days · 1 device · 20GB": "3个月 · 1台设备 · 每月200GB", "Start": "开始", "Pay": "支付",
- "From KRW 4,000": "4,000韩元起", "From KRW 17,500": "17,500韩元起", "From KRW 30,000": "30,000韩元起", "50GB a month": "按每月50GB",
+ "From KRW 4,000": "¥25起（5,000韩元）", "From KRW 17,500": "¥92.5起（18,500韩元）", "From KRW 30,000": "¥155起（31,000韩元）", "50GB a month": "按每月50GB",
  "Bluepine is in testing": "Bluepine 正在试运行", "7-day free trial is open": "免费试用已开放",
- "How many devices can I use?": "可以用几台设备？", "One by default. Paid users can add up to 4 more, KRW 3,000 per device per month.": "默认1台。付费用户最多可再加4台，每台每月3,000韩元。",
+ "How many devices can I use?": "可以用几台设备？", "One by default. Paid users can add up to 4 more, KRW 3,000 per device per month.": "默认1台。付费用户最多可再加4台，每台每月4,000韩元（约¥20）。",
  "Does it work in China?": "在中国能用吗？", "It is built to get around blocking like China's, but we have not tested it there yet. Try the free trial first and keep a backup.": "本应用为应对类似中国的网络封锁而设计，但尚未在当地测试。请先免费试用，并准备其他联系方式。",
  "Is there an iPhone app?": "有 iPhone 应用吗？", "Not yet. Android and Windows only.": "暂时没有，仅支持安卓和 Windows。",
  "The install is blocked on my phone.": "手机无法安装。", "Android may warn about apps from outside the Play Store. Check the message before you choose to continue.": "安卓可能会对 Play 商店以外的应用发出警告，请确认提示内容后再决定是否继续。",
@@ -184,6 +184,8 @@ def init():
     if "start" not in [c["name"] for c in q("PRAGMA table_info(payments)")]:
         q("ALTER TABLE payments ADD COLUMN start INT")
         q("ALTER TABLE payments ADD COLUMN contact TEXT DEFAULT ''")
+    if "extra" not in [c["name"] for c in q("PRAGMA table_info(payments)")]:
+        q("ALTER TABLE payments ADD COLUMN extra INT DEFAULT 0")
     if "quota" not in [c["name"] for c in q("PRAGMA table_info(payments)")]:
         q("ALTER TABLE payments ADD COLUMN quota INT DEFAULT 200")
     have = [c["name"] for c in q("PRAGMA table_info(users)")]
@@ -592,9 +594,14 @@ MAX_ADDON = 4
 USD = {50: {1: 3, 6: 12, 12: 21}, 200: {1: 6, 6: 25, 12: 42}, 500: {1: 10, 6: 43, 12: 72}}
 ADDON_USD = {1: 2, 6: 11, 12: 21}
 PAYPAL_TAG = "PayPal · "
+# 중국어 화면: 원화에 1,000원을 더해 팔고 위안은 참고로 보여준다 (2026-12 환율 약 200원)
+ZH_EXTRA, ZH_EXTRA_USD, KRW_PER_CNY = 1000, 0.7, 200
 
-def usd_price(months, addon, quota):
-    return ADDON_USD[months] * addon if addon else USD[quota][months]
+def yuan(won): return f"¥{won / KRW_PER_CNY:g}"
+
+def usd_price(months, addon, quota, extra=0):
+    usd = ADDON_USD[months] * addon if addon else USD[quota][months]
+    return round(usd + ZH_EXTRA_USD, 2) if extra else usd
 MAX_IMAGE = 5_000_000
 AI_MARKS = [b"c2pa", b"trainedAlgorithmicMedia", b"Midjourney", b"DALL-E", b"Stable Diffusion", b"ChatGPT", b"OpenAI", b"Gemini", b"Firefly", b"sd-metadata", b"parameters\x00"]
 EDIT_MARKS = [b"Photoshop", b"GIMP", b"PicsArt", b"Snapseed", b"Canva", b"Lightroom"]
@@ -612,23 +619,25 @@ def suspicious(data):
     if any(m.lower() in low for m in EDIT_MARKS): out.append("편집 프로그램 흔적")
     return ", ".join(out)
 
-def product(months, addon, quota=200):
+def product(months, addon, quota=200, extra=0):
     name = PLANS[months][0]
-    return (f"기기 {addon}대 추가 {name}", ADDON[months] * addon) if addon else (f"{name} 이용권 (월 {quota}GB)", PRICES[quota][months])
+    return (f"기기 {addon}대 추가 {name}", ADDON[months] * addon + extra) if addon else (f"{name} 이용권 (월 {quota}GB)", PRICES[quota][months] + extra)
 
 def refund_amount(p):
     """결제 후 7일 이내는 전액, 그 뒤에는 안 쓴 날만큼."""
-    won, days, now = product(p["months"], p["addon"], p["quota"])[1], PLANS[p["months"]][1], int(time.time())
+    won, days, now = product(p["months"], p["addon"], p["quota"], p["extra"])[1], PLANS[p["months"]][1], int(time.time())
     if now - p["at"] <= 7 * 86400: return won
     used = min(days, max(0, -(-(now - (p["start"] or p["at"])) // 86400)))
     return won * (days - used) // days
 
-def pay_page(notice="", status=200, who="", addon=0):
+def pay_page(notice="", status=200, who="", addon=0, zh=False):
+    extra = ZH_EXTRA if zh else 0
+    def won_text(won): return f"{won + extra:,}원" + (f" (约 {yuan(won + extra)})" if zh else "")
     account, paypal = setting("payinfo"), setting("paypal")
     if addon:
-        plans = "".join(f"<option value=200:{m} data-usd={ADDON_USD[m] * addon}>{n} (1대당 {ADDON[m]:,}원)" for m, (n, _) in PLANS.items())
+        plans = "".join(f"<option value=200:{m} data-usd={usd_price(m, addon or 1, 200, extra) if addon < 2 else round(ADDON_USD[m] * addon + (ZH_EXTRA_USD if zh else 0), 2)}>{n} (1대당 {ADDON[m]:,}원{f' · 합계 {won_text(ADDON[m] * addon)}' if zh else ''})" for m, (n, _) in PLANS.items())
     else:
-        plans = "".join(f"<option value={g}:{m} data-usd={USD[g][m]}{' selected' if (g, m) == (200, 1) else ''}>월 {g}GB · {PLANS[m][0]} {won:,}원" for g, p in PRICES.items() for m, won in p.items())
+        plans = "".join(f"<option value={g}:{m} data-usd={usd_price(m, 0, g, extra)}{' selected' if (g, m) == (200, 1) else ''}>월 {g}GB · {PLANS[m][0]} {won_text(won)}" for g, p in PRICES.items() for m, won in p.items())
     kinds = "".join(f"<option value={i}{' selected' if i == addon else ''}>" + (f"기기 {i}대 추가" if i else "이용권 (기기 1대)") for i in range(MAX_ADDON + 1))
     bank = f"<p id=bank>받는 계좌<br><b>{html.escape(account)}</b></p>" if account else ""
     methods = ("<option value=bank>계좌이체" if account else "") + ("<option value=paypal>PayPal (해외 계정만)" if paypal else "")
@@ -647,11 +656,12 @@ button{{background:#2F6BFF;color:#fff;border:0;font-weight:700}}a{{color:#2F6BFF
 @app.get("/pay")
 def pay_get(req: Request, addon: int = 0):
     s = web_session(req)
-    return pay_page(who=s["name"] if s else "", addon=addon)
+    return pay_page(who=s["name"] if s else "", addon=max(0, min(addon, MAX_ADDON)), zh=req.cookies.get("lang") == "zh")
 
 @app.post("/pay")
 def pay(req: Request, name: str = Form("", max_length=32), password: str = Form("", max_length=128), depositor: str = Form("", max_length=30), months: int = Form(1), addon: int = Form(0), plan: str = Form("", max_length=12), quota: int = Form(200), method: str = Form("bank", max_length=8), shot: UploadFile = File(...)):
-    def fail(text): return pay_page(f"<p style=color:#FF8A8A>{text}</p>", 400)
+    zh = req.cookies.get("lang") == "zh"
+    def fail(text): return pay_page(f"<p style=color:#FF8A8A>{text}</p>", 400, zh=zh)
     if not setting("paypal" if method == "paypal" else "payinfo"): return fail("결제는 준비 중이에요.")
     key = (req.headers.get("x-client-ip") or req.client.host, name)
     throttle(key)
@@ -680,7 +690,8 @@ def pay(req: Request, name: str = Form("", max_length=32), password: str = Form(
         return fail("이미 사용한 캡처예요.")
     os.makedirs(receipts(), mode=0o700, exist_ok=True)
     with open(os.path.join(receipts(), digest), "wb") as f: f.write(data)
-    return pay_page("<p style=color:#5CE0A0>접수했어요! 입금을 확인한 뒤 기간을 늘려 드려요.</p>")
+    if zh: q("UPDATE payments SET extra=? WHERE hash=?", (ZH_EXTRA, digest))
+    return pay_page("<p style=color:#5CE0A0>접수했어요! 입금을 확인한 뒤 기간을 늘려 드려요.</p>", zh=zh)
 
 @app.get("/admin/receipt/{pid}")
 def receipt(pid: int, req: Request):
@@ -749,10 +760,10 @@ def admin_payments(tok):
     for p in q("SELECT * FROM payments WHERE status='pending' ORDER BY at"):
         warn = f"<br><b style=color:red>주의: {p['warn']}</b>" if p["warn"] else ""
         btn = "".join(f"<form method=post action=/admin/payment onsubmit=\"return confirm('{t}할까요?')\">{tok}<input type=hidden name=pid value={p['id']}><button name=action value={a}>{t}</button></form> " for a, t in [("approve", "승인"), ("reject", "거절")])
-        out += f"<div class=u><b>{html.escape(p['name'])}</b> · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'], p['quota'])[0]} {product(p['months'], p['addon'], p['quota'])[1]:,}원{f" · <b>PayPal ${usd_price(p['months'], p['addon'], p['quota'])} 확인</b>" if p['depositor'].startswith(PAYPAL_TAG) else ''}<br>{time.strftime('%Y-%m-%d %H:%M', time.gmtime(p['at'] + 32400))} · <a href=/admin/receipt/{p['id']} target=_blank>캡처 보기</a>{warn}<br><b>통장에서 입금을 확인한 뒤 승인하세요.</b><br>{btn}</div>"
+        out += f"<div class=u><b>{html.escape(p['name'])}</b> · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'], p['quota'], p['extra'])[0]} {product(p['months'], p['addon'], p['quota'], p['extra'])[1]:,}원{f" · <b>PayPal ${usd_price(p['months'], p['addon'], p['quota'], p['extra'])} 확인</b>" if p['depositor'].startswith(PAYPAL_TAG) else ''}<br>{time.strftime('%Y-%m-%d %H:%M', time.gmtime(p['at'] + 32400))} · <a href=/admin/receipt/{p['id']} target=_blank>캡처 보기</a>{warn}<br><b>통장에서 입금을 확인한 뒤 승인하세요.</b><br>{btn}</div>"
     for p in q("SELECT * FROM payments WHERE status='refund_req' ORDER BY at"):
         btn = "".join(f"<form method=post action=/admin/payment onsubmit=\"return confirm('{t}할까요?')\">{tok}<input type=hidden name=pid value={p['id']}><button name=action value={a}>{t}</button></form> " for a, t in [("refunded", "환불 완료"), ("deny", "환불 거절")])
-        out += f"<div class=u><b>환불 신청</b> · {html.escape(p['name'])} · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'], p['quota'])[0]}<br>돌려줄 금액(오늘 기준) <b>{refund_amount(p):,}원</b>{f" (PayPal 약 ${usd_price(p['months'], p['addon'], p['quota']) * refund_amount(p) / product(p['months'], p['addon'], p['quota'])[1]:.2f})" if p['depositor'].startswith(PAYPAL_TAG) else ''}<br>연락처: {html.escape(p['contact'] or '')}<br>돈을 보낸 뒤 '환불 완료'를 누르세요.<br>{btn}</div>"
+        out += f"<div class=u><b>환불 신청</b> · {html.escape(p['name'])} · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'], p['quota'], p['extra'])[0]}<br>돌려줄 금액(오늘 기준) <b>{refund_amount(p):,}원</b>{f" (PayPal 약 ${usd_price(p['months'], p['addon'], p['quota'], p['extra']) * refund_amount(p) / product(p['months'], p['addon'], p['quota'], p['extra'])[1]:.2f})" if p['depositor'].startswith(PAYPAL_TAG) else ''}<br>연락처: {html.escape(p['contact'] or '')}<br>돈을 보낸 뒤 '환불 완료'를 누르세요.<br>{btn}</div>"
     return out
 
 @app.get("/admin")
@@ -970,7 +981,7 @@ def me_page(s, notice=""):
     def refund_form(p):
         if p["status"] != "approve": return ""
         return f"<details><summary>환불 신청 (지금 약 {refund_amount(p):,}원)</summary><form method=post action=/me/refund>{tok}<input type=hidden name=pid value={p['id']}><input name=contact placeholder='연락받을 이메일 또는 카톡 ID' required maxlength=60><button class=full>신청하기</button></form></details>"
-    pays = "".join(f"<div class=row><div><b>{product(p['months'], p['addon'], p['quota'])[0]}</b><small>{day(p['at'])} · {product(p['months'], p['addon'], p['quota'])[1]:,}원</small></div><span>{states.get(p['status'], p['status'])}</span></div>{refund_form(p)}" for p in q("SELECT * FROM payments WHERE name=? ORDER BY at DESC LIMIT 10", (u["name"],))) or "<p><small>결제 내역이 없어요.</small></p>"
+    pays = "".join(f"<div class=row><div><b>{product(p['months'], p['addon'], p['quota'], p['extra'])[0]}</b><small>{day(p['at'])} · {product(p['months'], p['addon'], p['quota'], p['extra'])[1]:,}원</small></div><span>{states.get(p['status'], p['status'])}</span></div>{refund_form(p)}" for p in q("SELECT * FROM payments WHERE name=? ORDER BY at DESC LIMIT 10", (u["name"],))) or "<p><small>결제 내역이 없어요.</small></p>"
     prices = " · ".join(f"{PLANS[m][0]} {won:,}원" for m, won in ADDON.items())
     add = "<a class='btn full' style=text-align:center href='/pay?addon=1'>기기 추가하기</a>" if not u["trial"] and u["expires"] > now else "<p><small>유료 이용권을 쓰는 중에 살 수 있어요.</small></p>"
     return account_page(f"""<h1>{html.escape(u['name'])}님</h1>{notice}
@@ -1220,7 +1231,7 @@ footer{background:#16213A;color:#AAB6D0;font-size:13px;padding:32px 0}footer b{c
 
 def get_page(notice="", status=200):
     info = releases()
-    def L(en, ko): return f"<span class=en>{en}</span><span class=ko>{ko}</span><span class=zh>{SITE_ZH.get(en, en)}</span>"
+    def L(en, ko, zh=None): return f"<span class=en>{en}</span><span class=ko>{ko}</span><span class=zh>{zh or SITE_ZH.get(en, en)}</span>"
     def button(kind, label):
         v = info.get(kind)
         if not v: return f"<span class='dl off'><b>{label}</b><small>{L('Coming soon', '준비 중')}</small></span>"
@@ -1260,7 +1271,7 @@ def get_page(notice="", status=200):
 <div class=phone aria-hidden=true>{MASCOT}<b>{L("Connected", "연결됨")}</b><small>🇯🇵 {L("Japan · Tokyo", "일본 · 도쿄")}</small><div class=sw></div></div></section>
 <section class=wrap id=why><h2>{L("Why Bluepine?", "왜 블루파인?")}</h2><div class=cards>{cards}</div>
 <div class=steps>{steps}</div></section>
-<section class="wrap" id=price><h2>{L("Choose a plan", "이용권 선택")}</h2><p class=lead>{L("Pay by Korean bank transfer, or PayPal from outside Korea. Time is added after we confirm it.", "계좌이체(해외는 PayPal)로 결제하면 확인 후 기간이 늘어나요.")}</p><div class=plans>{plans}</div><table style="width:100%;margin-top:18px;text-align:center;border-collapse:collapse"><tr><th>{L("Data / month", "월 데이터")}</th><th>{L("1 month", "1개월")}</th><th>{L("6 months", "6개월")}</th><th>{L("1 year", "1년")}</th></tr>{"".join(f"<tr><td style=padding:8px><b>{g}GB</b></td>" + "".join(f"<td>{w:,}{L(' KRW', '원')}</td>" for w in p.values()) + "</tr>" for g, p in PRICES.items())}</table></section>
+<section class="wrap" id=price><h2>{L("Choose a plan", "이용권 선택")}</h2><p class=lead>{L("Pay by Korean bank transfer, or PayPal from outside Korea. Time is added after we confirm it.", "계좌이체(해외는 PayPal)로 결제하면 확인 후 기간이 늘어나요.")}</p><div class=plans>{plans}</div><table style="width:100%;margin-top:18px;text-align:center;border-collapse:collapse"><tr><th>{L("Data / month", "월 데이터")}</th><th>{L("1 month", "1개월")}</th><th>{L("6 months", "6개월")}</th><th>{L("1 year", "1년")}</th></tr>{"".join(f"<tr><td style=padding:8px><b>{g}GB</b></td>" + "".join(f"<td>{L(f'{w:,} KRW', f'{w:,}원', f'{yuan(w + ZH_EXTRA)}<br><small>{w + ZH_EXTRA:,}韩元</small>')}</td>" for w in p.values()) + "</tr>" for g, p in PRICES.items())}</table></section>
 <section class=wrap id=refund><h2>{L("Refunds", "환불 안내")}</h2><div class=refund><p><b>{L("Within 7 days of payment", "결제 후 7일 이내")}</b><span>{L("Full refund", "전액 환불")}</span></p><p><b>{L("After 7 days", "7일이 지나면")}</b><span>{L("Unused days refunded", "안 쓴 기간만큼 환불")}</span></p><p><b>{L("How", "신청 방법")}</b><span><a href=/login>{L("My account &gt; Payments", "내 계정 &gt; 결제 내역")}</a></span></p></div></section>
 <section class=band id=signup><div class="wrap split"><div><h2>{L("Try it free for 7 days", "7일 무료로 써 보세요")}</h2><p>{L("Make an ID, download the app, and log in. No payment info needed.", "아이디를 만들고 앱을 받아 로그인하면 끝이에요. 결제 정보는 필요 없어요.")}</p></div>
 <form method=post action=/signup><input name=name aria-label=ID placeholder="ID (3-20, A-Z 0-9)" pattern="[A-Za-z0-9_-]{{3,20}}" autocomplete=username required>
