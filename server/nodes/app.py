@@ -1139,7 +1139,7 @@ MASCOT = """<div class=pet><span class=ring></span><span class=ring></span><svg 
 SITE_CSS = """*{box-sizing:border-box;margin:0;padding:0}
 body{background:#fff;color:#16213A;font:16px/1.65 Pretendard,system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;word-break:keep-all}
 html{scroll-behavior:smooth}a{color:inherit;text-decoration:none}ul{list-style:none}u{text-decoration:none;color:#2F6BFF}
-.ko,.zh,body.kr .en,body.zh .en{display:none}body.kr .ko,body.zh .zh{display:inline}
+.ko,.zh,body.kr .en,body.cn .en{display:none}body.kr .ko,body.cn .zh{display:inline}
 .wrap{max-width:1040px;margin:0 auto;padding-left:20px;padding-right:20px}
 header{position:sticky;top:0;z-index:9;background:#fffffff0;border-bottom:1px solid #EAEFF7}
 .bar{display:flex;align-items:center;gap:14px;height:64px}.logo{font-weight:800;font-size:19px;margin-right:auto;white-space:nowrap}
@@ -1240,7 +1240,7 @@ def get_page(notice="", status=200):
 <footer><div class=wrap><b>🌲 Bluepine VPN</b><p>{L("Test version, may not connect on every network. Some countries restrict VPN use; check local law first.", "시험 버전이라 연결되지 않을 수 있어요. VPN을 제한하는 나라가 있으니 현지 법을 먼저 확인해 주세요.")}</p></div></footer>
 <script>
 var b=document.getElementById("lang"),order=["en","ko","zh"],cur;
-function set(l){{cur=l;document.body.classList.toggle("kr",l=="ko");document.body.classList.toggle("zh",l=="zh");b.textContent={{en:"한국어",ko:"中文",zh:"English"}}[l];document.documentElement.lang=l=="zh"?"zh-CN":l;document.getElementById("signlang").value=l;document.cookie="lang="+l+";path=/;max-age=31536000;samesite=lax";try{{localStorage.lang=l}}catch(e){{}}}}
+function set(l){{cur=l;document.body.classList.toggle("kr",l=="ko");document.body.classList.toggle("cn",l=="zh");b.textContent={{en:"한국어",ko:"中文",zh:"English"}}[l];document.documentElement.lang=l=="zh"?"zh-CN":l;document.getElementById("signlang").value=l;document.cookie="lang="+l+";path=/;max-age=31536000;samesite=lax";try{{localStorage.lang=l}}catch(e){{}}}}
 var saved;try{{saved=localStorage.lang}}catch(e){{}}
 var m=location.search.match(/lang=(en|ko|zh)/);
 set(m?m[1]:order.indexOf(saved)>=0?saved:(navigator.language||"").indexOf("zh")==0?"zh":"ko");
