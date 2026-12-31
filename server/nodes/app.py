@@ -13,6 +13,139 @@ lock = threading.Lock()
 fails = {}
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
+# ---------- 중국어 ----------
+SITE_ZH = {
+ " KRW": " 韩元", "Coming soon": "即将推出", "1 month": "1个月", "6 months": "6个月", "1 year": "1年", "27% off": "优惠27%", "37% off": "优惠37%",
+ "7 days free": "免费试用3个月", "A simple VPN for Android and Windows. No auto-billing.": "适用于安卓和 Windows 的简单 VPN。不自动扣费。",
+ "After 7 days": "超过7天", "Android: allow installs from this source when asked. Windows: extract all files, then run Bluepine.exe.": "安卓：按提示允许安装此来源的应用。Windows：解压全部文件后运行 Bluepine.exe。",
+ "Choose a plan": "选择套餐", "Connect with<br><u>one button</u>": "一键<br><u>轻松连接</u>", "Connected": "已连接", "Create account": "注册账号", "Data / month": "每月流量",
+ "Download": "下载", "Free encrypted DNS app by delistapp. It does not change your IP address.": "delistapp 的免费加密 DNS 应用。不会改变您的 IP 地址。",
+ "Full refund": "全额退款", "Get the app": "下载应用", "How": "申请方法", "Japan · Tokyo": "日本 · 东京", "Log in": "登录",
+ "Make an ID, download the app, and log in. No payment info needed.": "注册账号、下载应用、登录即可。无需支付信息。", "My account": "我的账号",
+ "My account &gt; Payments": "我的账号 &gt; 支付记录", "Notices": "公告", "Pay by Korean bank transfer. Time is added after we confirm it.": "仅支持韩国银行转账，确认到账后延长使用期限。",
+ "Pricing": "价格", "Questions": "常见问题", "Refunds": "退款", "Server locations": "服务器位置", "Sign up": "注册", "Start free": "免费开始", "Support": "客服",
+ "Test version, may not connect on every network. Some countries restrict VPN use; check local law first.": "测试版本，部分网络可能无法连接。中国大陆等地区限制使用未经批准的 VPN，请先了解当地法律。",
+ "Try it free for 7 days": "免费试用3个月", "Unused days refunded": "按未使用天数退款", "Why": "优势", "Why Bluepine?": "为什么选择 Bluepine？", "Within 7 days of payment": "付款后7天内",
+ "Japan": "日本", "Singapore": "新加坡", "USA": "美国", "Ireland": "爱尔兰", "Tokyo": "东京", "Oregon": "俄勒冈", "Dublin": "都柏林",
+ "One button": "一个按钮", "No settings to learn.": "无需任何设置。", "Another way when blocked": "被封锁时换条路", "Over 10 connection methods, switched automatically.": "10多种连接方式自动切换。",
+ "No auto-billing": "不自动扣费", "You pay only when you choose to.": "只在您想付费时付费。", "Leak check": "泄露检查", "See if your email is in known leaks.": "在应用中检查邮箱是否泄露。",
+ "Make an ID": "注册账号", "Press the cloud": "点击云朵", "Free trial": "免费试用", "KRW 0": "0韩元", "7 days · 1 device · 20GB": "3个月 · 1台设备 · 每月20GB", "Start": "开始", "Pay": "支付",
+ "From KRW 4,000": "4,000韩元起", "From KRW 17,500": "17,500韩元起", "From KRW 30,000": "30,000韩元起", "50GB a month": "按每月50GB",
+ "Bluepine is in testing": "Bluepine 正在试运行", "7-day free trial is open": "免费试用已开放",
+ "How many devices can I use?": "可以用几台设备？", "One by default. Paid users can add up to 4 more, KRW 3,000 per device per month.": "默认1台。付费用户最多可再加4台，每台每月3,000韩元。",
+ "Does it work in China?": "在中国能用吗？", "It is built to get around blocking like China's, but we have not tested it there yet. Try the free trial first and keep a backup.": "本应用为应对类似中国的网络封锁而设计，但尚未在当地测试。请先免费试用，并准备其他联系方式。",
+ "Is there an iPhone app?": "有 iPhone 应用吗？", "Not yet. Android and Windows only.": "暂时没有，仅支持安卓和 Windows。",
+ "The install is blocked on my phone.": "手机无法安装。", "Android may warn about apps from outside the Play Store. Check the message before you choose to continue.": "安卓可能会对 Play 商店以外的应用发出警告，请确认提示内容后再决定是否继续。",
+}
+SIGNUP_ZH = {"ID: 3-20 letters or numbers.": "账号为3~20位字母或数字。", "Password: at least 8 characters.": "密码至少8位。",
+ "One free trial per day.": "每天只能注册一次免费试用。", "Today's free trials are full.": "今天的免费名额已满。", "That ID is taken.": "该账号已存在。"}
+# 로그인·내 계정·결제 화면: 한국어 문구를 바꿔 넣는다
+PAGE_ZH = """대</h2>=台</h2>
+Bluepine 내 계정=Bluepine 我的账号
+Bluepine 이용권=Bluepine 套餐
+계정이 없나요?=还没有账号？
+7일 무료로 만들기=免费注册（3个月）
+로그인한 기기가 없어요. 앱에서 로그인하면 여기에 보여요.=暂无已登录设备。在应用中登录后会显示在这里。
+로그인한 기기=已登录设备
+모든 기기 로그아웃=退出所有设备
+모든 기기를 로그아웃했어요.=已退出所有设备。
+기기를 로그아웃했어요.=已退出该设备。
+웹에서 로그아웃=退出网页
+로그아웃=退出
+아이디 또는 비밀번호가 틀렸어요.=账号或密码错误。
+이름 없는 기기=未命名设备
+마지막 사용=最后使用
+무료 체험 중=免费试用中
+이용 중=使用中
+정지됨=已停用
+만료됨=已过期
+일 남음=天剩余
+이용 기간 연장=续费
+이번 달 데이터=本月流量
+에 새로 채워져요.=重置流量。
+무제한=不限量
+구독 링크를 새로 만들었어요.=已生成新的订阅链接。
+구독 링크=订阅链接
+유료 이용권을 쓰는 중에 만들 수 있어요.=付费套餐使用期间可生成。
+유료 이용권을 쓰는 중에만 만들 수 있어요.=仅付费套餐使用期间可生成。
+유료 이용권을 쓰는 중에 살 수 있어요.=付费套餐使用期间可购买。
+Hiddify·v2rayNG 같은 앱에 넣어 쓰세요. 다른 사람과 나눠 쓰면 링크가 차단돼요. 재발급하면 예전 링크는 끊겨요.=可导入 Hiddify、v2rayNG 等应用。与他人共享会被封停链接。重新生成后旧链接失效。
+여러 곳에서 동시에 써서 링크가 차단됐어요. 재발급해 주세요.=链接因多处同时使用已被封停，请重新生成。
+링크 만들기=生成链接
+재발급=重新生成
+기기 추가는 유료 이용권을 쓰는 중에만 살 수 있어요.=仅付费套餐使用期间可购买增加设备。
+기기 추가하기=增加设备
+기기 추가=增加设备
+기기 =设备
+대 추가=台（增加）
+1대당=每台
+앱 받기=下载应用
+결제 내역이 없어요.=暂无支付记录。
+결제 내역=支付记录
+확인 중=确认中
+완료=已完成
+거절=已拒绝
+환불 신청됨=已申请退款
+환불 완료=已退款
+환불 신청 (지금 약=申请退款（目前约
+연락받을 이메일 또는 카톡 ID=联系邮箱或 KakaoTalk ID
+신청하기=提交
+환불 신청을 받았어요. 남겨 주신 곳으로 연락드릴게요.=已收到退款申请，我们会与您联系。
+환불을 신청할 수 없는 결제예요.=该订单无法申请退款。
+연락받을 곳을 적어 주세요.=请填写联系方式。
+비밀번호를 바꿨어요. 앱에서 다시 로그인해 주세요.=密码已修改，请在应用中重新登录。
+비밀번호 변경=修改密码
+새 비밀번호는 8자 이상이에요.=新密码至少8位。
+현재 비밀번호가 틀렸어요.=当前密码错误。
+현재 비밀번호=当前密码
+새 비밀번호 (8자 이상)=新密码（至少8位）
+변경=修改
+받는 계좌=收款账户（韩国银行）
+이용권 (기기 1대)=套餐（1台设备）
+입금자 이름을 적어 주세요.=请填写汇款人姓名。
+입금자 이름=汇款人姓名
+이체 완료 화면 캡처 (PNG/JPG, 5MB까지)=转账成功截图（PNG/JPG，5MB以内）
+보내기=提交
+관리자가 입금을 확인하면 이용 기간이 늘어나요. 캡처는 확인 후 삭제해요. 계좌번호는 가리고 올려도 돼요.=管理员确认到账后延长期限。截图确认后删除，账号部分可以遮挡。
+결제는 준비 중이에요.=支付功能准备中。
+이용권을 골라 주세요.=请选择套餐。
+이미 확인을 기다리는 결제가 있어요.=已有待确认的订单。
+접수가 밀려 있어요. 잠시 후 다시 해 주세요.=订单较多，请稍后再试。
+파일이 너무 커요. 5MB까지예요.=文件过大，上限5MB。
+PNG나 JPG 화면 캡처만 올릴 수 있어요.=只能上传 PNG 或 JPG 截图。
+이미 사용한 캡처예요.=该截图已使用过。
+접수했어요! 입금을 확인한 뒤 기간을 늘려 드려요.=已收到！确认到账后为您延长期限。
+내 계정=我的账号
+처음으로=返回首页
+아이디=账号
+비밀번호=密码
+로그인=登录
+1개월=1个月
+6개월=6个月
+1년=1年
+이용권=套餐
+까지=到期
+님=
+월 =每月 
+원=韩元"""
+ZH_PAIRS = sorted((line.split("=", 1) for line in PAGE_ZH.split("\n")), key=lambda p: -len(p[0]))
+
+def to_zh(page):
+    for ko, zh in ZH_PAIRS:
+        page = page.replace(ko, zh)
+    return page.replace("<html lang=ko>", "<html lang=zh-CN>")
+
+@app.middleware("http")
+async def chinese_pages(req: Request, call_next):
+    """중국어를 고른 사람에게는 로그인·내 계정·결제 화면도 중국어로 보여준다."""
+    r = await call_next(req)
+    path = req.url.path
+    if req.cookies.get("lang") != "zh" or not (path in ("/login", "/pay", "/me") or path.startswith("/me/")) or "text/html" not in r.headers.get("content-type", ""):
+        return r
+    body = b"".join([chunk async for chunk in r.body_iterator]).decode()
+    headers = {k: v for k, v in r.headers.items() if k not in ("content-length", "content-type")}
+    return HTMLResponse(to_zh(body), r.status_code, headers)
+
 def q(sql, args=()):
     c = sqlite3.connect(DB, timeout=10); c.row_factory = sqlite3.Row
     try:
@@ -49,7 +182,7 @@ def init():
     if "quota" not in [c["name"] for c in q("PRAGMA table_info(payments)")]:
         q("ALTER TABLE payments ADD COLUMN quota INT DEFAULT 200")
     have = [c["name"] for c in q("PRAGMA table_info(users)")]
-    for col, kind in (("used", "INT DEFAULT 0"), ("period", "INT"), ("sub", "TEXT"), ("sub_uuid", "TEXT"), ("blocked", "INT DEFAULT 0"), ("strikes", "INT DEFAULT 0")):
+    for col, kind in (("used", "INT DEFAULT 0"), ("period", "INT"), ("sub", "TEXT"), ("sub_uuid", "TEXT"), ("blocked", "INT DEFAULT 0"), ("strikes", "INT DEFAULT 0"), ("quota_set", "INT")):
         if col not in have: q(f"ALTER TABLE users ADD COLUMN {col} {kind}")
     q("CREATE TABLE IF NOT EXISTS quotas(name TEXT, start INT, end INT, gb INT, pid INT)")
 
@@ -58,13 +191,20 @@ GB = 1_000_000_000
 TRIAL_GB, DEFAULT_GB, MONTH = 20, 200, 30 * 86400
 
 def quota_gb(u):
-    """체험은 20GB. 결제한 한도가 겹치면 큰 쪽, 기록이 없는 기존 계정은 200GB."""
+    """0은 무제한. 관리자가 정한 값이 있으면 그것이 먼저다. 체험은 20GB. 결제한 한도가 겹치면 큰 쪽, 기록이 없는 기존 계정은 200GB."""
+    if u["quota_set"] is not None: return u["quota_set"]
     if u["trial"]: return TRIAL_GB
     now = int(time.time())
     r = q("SELECT MAX(gb) AS gb FROM quotas WHERE name=? AND start<=? AND end>?", (u["name"], now, now))[0]
     return r["gb"] or DEFAULT_GB
 
-def over(u): return (u["used"] or 0) >= quota_gb(u) * GB
+def over(u):
+    gb = quota_gb(u)
+    return bool(gb) and (u["used"] or 0) >= gb * GB
+
+def usage_text(u):
+    gb = quota_gb(u)
+    return f"{(u['used'] or 0) / GB:.1f}GB / " + (f"{gb}GB" if gb else "무제한")
 
 def roll_periods():
     now = int(time.time())
@@ -617,7 +757,8 @@ def dashboard(s, notice=""):
         limitf = f"<form method=post action=/admin/do>{tok}<input type=hidden name=name value='{n}'><select name=limit>{opts}</select> <button name=action value=set_limit>기기 수 변경</button></form>"
         dele = f"<form method=post action=/admin/do onsubmit=\"return confirm('삭제할까요?')\">{tok}<input type=hidden name=name value='{n}'><button name=action value=delete>삭제</button></form>"
         pwf = f"<form method=post action=/admin/do>{tok}<input type=hidden name=name value='{n}'><input name=password placeholder='새 비밀번호(비우면 자동)' minlength=8 maxlength=128> <button name=action value=reset_pw>비번 변경</button></form>"
-        out += f"<div class=u><b>{n}</b> · {state}<br>만료 {time.strftime('%Y-%m-%d %H:%M', time.gmtime(u['expires'] + 32400))} · 기기 {used}/{device_limit(u)}대<br>데이터 {(u['used'] or 0) / GB:.1f} / {quota_gb(u)}GB{' · <b style=color:red>구독 링크 차단됨</b>' if u['blocked'] else ''}{f" · 돌려쓰기 감지 {u['strikes']}회" if u['strikes'] else ''}<br>{btn}{dele}<br>{limitf}<br>{pwf}</div>"
+        quotaf = f"<form method=post action=/admin/do>{tok}<input type=hidden name=name value='{n}'><input name=gb type=number min=1 max=100000 placeholder='월 GB' style=width:110px> <button name=action value=set_quota>용량 변경</button> <button name=action value=unlimited>무제한</button> <button name=action value=auto_quota>요금제대로</button> <button name=action value=reset_used>사용량 0으로</button></form>"
+        out += f"<div class=u><b>{n}</b> · {state}<br>만료 {time.strftime('%Y-%m-%d %H:%M', time.gmtime(u['expires'] + 32400))} · 기기 {used}/{device_limit(u)}대<br>데이터 {usage_text(u)}{' (관리자 지정)' if u['quota_set'] is not None else ''}{' · <b style=color:red>구독 링크 차단됨</b>' if u['blocked'] else ''}{f" · 돌려쓰기 감지 {u['strikes']}회" if u['strikes'] else ''}<br>{btn}{dele}<br>{limitf}<br>{quotaf}<br>{pwf}</div>"
     out += f"<h3>관리자 비밀번호 변경</h3><form method=post action=/admin/password>{tok}<input type=password name=old placeholder='현재 비밀번호' required> <input type=password name=new placeholder='새 비밀번호(12자 이상)' minlength=12 maxlength=128 required> <button>변경</button></form><br>"
     return page(out + f"<form method=post action=/admin/logout>{tok}<button>로그아웃</button></form>")
 
@@ -662,7 +803,7 @@ def create(req: Request, csrf: str = Form(...), name: str = Form(..., pattern="^
     return show_pw(s, name, pw)
 
 @app.post("/admin/do")
-def do(req: Request, csrf: str = Form(...), name: str = Form(...), action: str = Form(...), password: str = Form("", max_length=128), limit: int = Form(1, ge=1, le=10)):
+def do(req: Request, csrf: str = Form(...), name: str = Form(...), action: str = Form(...), password: str = Form("", max_length=128), limit: int = Form(1, ge=1, le=10), gb: str = Form("", max_length=6)):
     s = checked(req, csrf)
     pw = None
     if action in ("add7", "add30"):
@@ -676,6 +817,15 @@ def do(req: Request, csrf: str = Form(...), name: str = Form(...), action: str =
     elif action == "set_limit":
         q("UPDATE users SET max_devices=? WHERE name=?", (limit, name))
         for u in q("SELECT * FROM users WHERE name=?", (name,)): enforce_limit(u)
+    elif action == "set_quota":
+        if not (gb.isdigit() and 1 <= int(gb) <= 100000): return dashboard(s, "<p>용량은 1~100000GB 숫자로 적어 주세요.</p>")
+        q("UPDATE users SET quota_set=? WHERE name=?", (int(gb), name))
+    elif action == "unlimited":
+        q("UPDATE users SET quota_set=0 WHERE name=?", (name,))
+    elif action == "auto_quota":
+        q("UPDATE users SET quota_set=NULL WHERE name=?", (name,))
+    elif action == "reset_used":
+        q("UPDATE users SET used=0 WHERE name=?", (name,))
     elif action == "reset_pw":
         if password and len(password) < 8: return dashboard(s, "<p>비밀번호는 8자 이상이어야 합니다.</p>")
         pw = password or secrets.token_urlsafe(9)
@@ -797,7 +947,7 @@ def me_page(s, notice=""):
     add = "<a class='btn full' style=text-align:center href='/pay?addon=1'>기기 추가하기</a>" if not u["trial"] and u["expires"] > now else "<p><small>유료 이용권을 쓰는 중에 살 수 있어요.</small></p>"
     return account_page(f"""<h1>{html.escape(u['name'])}님</h1>{notice}
 <div class=card><small>{state} · {day(u['expires'])}까지</small><div class=big>{left}일 남음</div><a class='btn full' style=text-align:center href=/pay>이용 기간 연장</a></div>
-<div class=card><h2>이번 달 데이터</h2><div class=big>{(u['used'] or 0) / GB:.1f} / {quota_gb(u)}GB</div><small>{day((u['period'] or now) + MONTH)}에 새로 채워져요.</small></div>
+<div class=card><h2>이번 달 데이터</h2><div class=big>{usage_text(u)}</div><small>{day((u['period'] or now) + MONTH)}에 새로 채워져요.</small></div>
 <div class=card><h2>구독 링크</h2>{sub_card(u, tok)}</div>
 <div class=card><h2>로그인한 기기 {len(devices)} / {device_limit(u)}대</h2>{rows}<form method=post action=/me/logout-all>{tok}<button class='sub full'>모든 기기 로그아웃</button></form></div>
 <div class=card><h2>기기 추가</h2><small>1대당 {prices}</small>{extra}{add}</div>
@@ -942,11 +1092,12 @@ signups = {}  # 접속 주소 해시 -> 가입 시각. 메모리에만 두고 �
 SIGNUPS_PER_DAY = 30
 
 @app.post("/signup")
-def signup(req: Request, name: str = Form("", max_length=64), password: str = Form("", max_length=128)):
+def signup(req: Request, name: str = Form("", max_length=64), password: str = Form("", max_length=128), lang: str = Form("", max_length=4)):
+    days = 90 if lang == "zh" else 7  # 중국어 화면에서 가입하면 3개월 무료
     now = time.time()
     for k in [k for k, t in signups.items() if now - t > 86400]: signups.pop(k, None)
     who = sha(req.headers.get("x-client-ip") or req.client.host)
-    def fail(ko, en): return get_page(f"<p class=err>{ko}<br>{en}</p>", 400)
+    def fail(ko, en): return get_page(f"<p class=err>{ko}<br>{en}<br>{SIGNUP_ZH.get(en, '')}</p>", 400)
     if not re.fullmatch("[A-Za-z0-9_-]{3,20}", name): return fail("아이디는 영문·숫자 3~20자예요.", "ID: 3-20 letters or numbers.")
     if len(password) < 8: return fail("비밀번호는 8자 이상이에요.", "Password: at least 8 characters.")
     if who in signups: return fail("무료 체험은 하루에 한 번만 만들 수 있어요.", "One free trial per day.")
@@ -954,11 +1105,11 @@ def signup(req: Request, name: str = Form("", max_length=64), password: str = Fo
     if name_taken(name): return fail("이미 있는 아이디예요.", "That ID is taken.")
     signups[who] = now
     try:
-        q("INSERT INTO users(name,pw,uuid,expires,max_devices,trial) VALUES(?,?,?,?,1,1)", (name, ph.hash(password), str(uuid.uuid4()), int(now) + 7 * 86400))
+        q("INSERT INTO users(name,pw,uuid,expires,max_devices,trial) VALUES(?,?,?,?,1,1)", (name, ph.hash(password), str(uuid.uuid4()), int(now) + days * 86400))
     except sqlite3.IntegrityError:
         return fail("이미 있는 아이디예요.", "That ID is taken.")
     q("INSERT INTO audit VALUES(?,?,?)", (int(now), "signup", name))
-    return get_page(f"<p class=ok><b>{html.escape(name)}</b> 계정을 만들었어요! 7일 동안 무료예요. 아래에서 앱을 받아 로그인하세요.<br>Account created. Free for 7 days: download the app below and log in.</p>")
+    return get_page(f"<p class=ok><b>{html.escape(name)}</b> 계정을 만들었어요! {days}일 동안 무료예요. 아래에서 앱을 받아 로그인하세요.<br>Account created. Free for {days} days: download the app below and log in.<br>账号已创建，免费 {days} 天。请在下方下载应用并登录。</p>")
 
 # ---- 개인정보처리방침 (Play 스토어 등록에 필요) ----
 CONTACT = os.environ.get("CONTACT_EMAIL", "")
@@ -988,7 +1139,7 @@ MASCOT = """<div class=pet><span class=ring></span><span class=ring></span><svg 
 SITE_CSS = """*{box-sizing:border-box;margin:0;padding:0}
 body{background:#fff;color:#16213A;font:16px/1.65 Pretendard,system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;word-break:keep-all}
 html{scroll-behavior:smooth}a{color:inherit;text-decoration:none}ul{list-style:none}u{text-decoration:none;color:#2F6BFF}
-.ko,body.kr .en{display:none}body.kr .ko{display:inline}
+.ko,.zh,body.kr .en,body.zh .en{display:none}body.kr .ko,body.zh .zh{display:inline}
 .wrap{max-width:1040px;margin:0 auto;padding-left:20px;padding-right:20px}
 header{position:sticky;top:0;z-index:9;background:#fffffff0;border-bottom:1px solid #EAEFF7}
 .bar{display:flex;align-items:center;gap:14px;height:64px}.logo{font-weight:800;font-size:19px;margin-right:auto;white-space:nowrap}
@@ -1034,7 +1185,7 @@ footer{background:#16213A;color:#AAB6D0;font-size:13px;padding:32px 0}footer b{c
 
 def get_page(notice="", status=200):
     info = releases()
-    def L(en, ko): return f"<span class=en>{en}</span><span class=ko>{ko}</span>"
+    def L(en, ko): return f"<span class=en>{en}</span><span class=ko>{ko}</span><span class=zh>{SITE_ZH.get(en, en)}</span>"
     def button(kind, label):
         v = info.get(kind)
         if not v: return f"<span class='dl off'><b>{label}</b><small>{L('Coming soon', '준비 중')}</small></span>"
@@ -1079,7 +1230,7 @@ def get_page(notice="", status=200):
 <section class=band id=signup><div class="wrap split"><div><h2>{L("Try it free for 7 days", "7일 무료로 써 보세요")}</h2><p>{L("Make an ID, download the app, and log in. No payment info needed.", "아이디를 만들고 앱을 받아 로그인하면 끝이에요. 결제 정보는 필요 없어요.")}</p></div>
 <form method=post action=/signup><input name=name aria-label=ID placeholder="ID (3-20, A-Z 0-9)" pattern="[A-Za-z0-9_-]{{3,20}}" autocomplete=username required>
 <input name=password type=password aria-label=Password placeholder="Password (8+)" minlength=8 maxlength=128 autocomplete=new-password required>
-<button>{L("Create account", "계정 만들기")}</button></form></div></section>
+<input type=hidden name=lang id=signlang><button>{L("Create account", "계정 만들기")}</button></form></div></section>
 <section class=wrap id=download><h2>{L("Download", "다운로드")}</h2><p class=lead>{L("Android: allow installs from this source when asked. Windows: extract all files, then run Bluepine.exe.", '안드로이드는 "이 출처 허용"을 켜 주세요. 윈도우는 압축을 모두 풀고 Bluepine.exe를 실행하세요.')}</p>
 <div class=dls>{button("apk", "Android")}{button("windows", "Windows")}</div></section>
 <section class=wrap><h2>{L("Server locations", "서버 위치")}</h2><ul class=servers>{servers}</ul></section>
@@ -1088,11 +1239,12 @@ def get_page(notice="", status=200):
 </main>
 <footer><div class=wrap><b>🌲 Bluepine VPN</b><p>{L("Test version, may not connect on every network. Some countries restrict VPN use; check local law first.", "시험 버전이라 연결되지 않을 수 있어요. VPN을 제한하는 나라가 있으니 현지 법을 먼저 확인해 주세요.")}</p></div></footer>
 <script>
-var b=document.getElementById("lang");
-function set(k){{document.body.classList.toggle("kr",k);b.textContent=k?"English":"한국어";document.documentElement.lang=k?"ko":"en";try{{localStorage.lang=k?"ko":"en"}}catch(e){{}}}}
+var b=document.getElementById("lang"),order=["en","ko","zh"],cur;
+function set(l){{cur=l;document.body.classList.toggle("kr",l=="ko");document.body.classList.toggle("zh",l=="zh");b.textContent={{en:"한국어",ko:"中文",zh:"English"}}[l];document.documentElement.lang=l=="zh"?"zh-CN":l;document.getElementById("signlang").value=l;document.cookie="lang="+l+";path=/;max-age=31536000;samesite=lax";try{{localStorage.lang=l}}catch(e){{}}}}
 var saved;try{{saved=localStorage.lang}}catch(e){{}}
-set(location.search.indexOf("lang=en")<0&&saved!=="en");
-b.onclick=function(){{set(!document.body.classList.contains("kr"))}};
+var m=location.search.match(/lang=(en|ko|zh)/);
+set(m?m[1]:order.indexOf(saved)>=0?saved:(navigator.language||"").indexOf("zh")==0?"zh":"ko");
+b.onclick=function(){{set(order[(order.indexOf(cur)+1)%3])}};
 </script></html>""", status)
 
 @app.on_event("startup")

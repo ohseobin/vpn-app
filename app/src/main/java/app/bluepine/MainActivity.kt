@@ -41,9 +41,10 @@ private const val GREEN = "#2FB891"
 class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var busy = false
-    private val korean get() = Api.prefs(this).getString("lang", "en") == "ko"
-    private fun tr(en: String, ko: String) = if (korean) ko else en
-    private fun serverText(m: String?) = if (!korean) (if (m == "다시 로그인하세요.") "Please log in again." else m ?: "") else mapOf(
+    private val lang get() = Api.prefs(this).getString("lang", null) ?: if (Locale.getDefault().language == "zh") "zh" else "en"
+    private val korean get() = lang == "ko"
+    private fun tr(en: String, ko: String) = when (lang) { "ko" -> ko; "zh" -> ZH[en] ?: en; else -> en }
+    private fun serverText(m: String?) = if (!korean) (if (m == "다시 로그인하세요.") tr("Please log in again.", "") else tr(m ?: "", "")) else mapOf(
         "다시 로그인하세요." to "다시 로그인하세요.",
         "Wrong ID or password." to "ID 또는 비밀번호가 맞지 않습니다.",
         "Account suspended." to "정지된 계정입니다.",
@@ -60,10 +61,10 @@ class MainActivity : Activity() {
         "Trying AmneziaWG..." to "AmneziaWG로 시도 중...",
         "WireGuard could not connect on this network" to "이 네트워크에서는 WireGuard로 연결할 수 없습니다"
     )[m] ?: m ?: ""
-    private fun languageSwitch() = label(tr("한국어로 보기", "View in English"), 14f, BLUE, center = true).apply {
+    private fun languageSwitch() = label(when (lang) { "en" -> "한국어로 보기"; "ko" -> "查看中文"; else -> "View in English" }, 14f, BLUE, center = true).apply {
         setPadding(0, dp(12), 0, dp(12))
         setOnClickListener {
-            Api.prefs(this@MainActivity).edit().putString("lang", if (korean) "en" else "ko").apply()
+            Api.prefs(this@MainActivity).edit().putString("lang", when (lang) { "en" -> "ko"; "ko" -> "zh"; else -> "en" }).apply()
             render()
         }
     }
@@ -373,7 +374,7 @@ class MainActivity : Activity() {
         val days = maxOf(0L, (expires - System.currentTimeMillis() / 1000 + 86399) / 86400)
         body.put(label(tr("Account", "계정"), 24f, TEXT, true))
         body.put(card(Api.prefs(this).getString("account", null) ?: Api.prefs(this).getString("user", "") ?: "", tr("ID", "아이디")), 20)
-        body.put(card(date, tr("Expires", "만료일"), tr("$days days left", "${days}일 남음"), GREEN), 12)
+        body.put(card(date, tr("Expires", "만료일"), if (lang == "zh") "剩余 $days 天" else tr("$days days left", "${days}일 남음"), GREEN), 12)
         // Play 버전은 결제가 있는 웹사이트로 안내하지 않는다.
         if (!BuildConfig.PLAY) body.put(card(tr("This device", "이 기기"), tr("Manage devices on the website", "기기는 웹사이트 '내 계정'에서 관리해요")), 12)
         body.put(card(tr("Version", "버전"), BuildConfig.VERSION_NAME), 12)
@@ -392,7 +393,7 @@ class MainActivity : Activity() {
         val found = Breach.found(this)
         val sub = if (email == null) tr("Check if your email has leaked", "내 이메일이 유출됐는지 확인") else
             email + " · " + SimpleDateFormat("MM-dd HH:mm", Locale.KOREA).format(Date(Breach.checkedAt(this)))
-        val state = if (email == null) tr("Set up ›", "시작 ›") else if (found.isEmpty()) tr("No leaks found", "유출 없음") else tr("${found.size} leaks", "유출 ${found.size}건")
+        val state = if (email == null) tr("Set up ›", "시작 ›") else if (found.isEmpty()) tr("No leaks found", "유출 없음") else if (lang == "zh") "泄露 ${found.size} 条" else tr("${found.size} leaks", "유출 ${found.size}건")
         body.put(card(tr("Dark web monitoring", "다크웹 모니터링"), sub, state, if (found.isEmpty()) GREEN else "#D92D43").apply {
             setOnClickListener { if (email == null) askEmail() else showBreaches() }
         }, 12)
