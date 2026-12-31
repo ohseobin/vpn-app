@@ -29,7 +29,7 @@ SITE_ZH = {
  "Japan": "日本", "Singapore": "新加坡", "USA": "美国", "Ireland": "爱尔兰", "Tokyo": "东京", "Oregon": "俄勒冈", "Dublin": "都柏林",
  "One button": "一个按钮", "No settings to learn.": "无需任何设置。", "Another way when blocked": "被封锁时换条路", "Over 10 connection methods, switched automatically.": "10多种连接方式自动切换。",
  "No auto-billing": "不自动扣费", "You pay only when you choose to.": "只在您想付费时付费。", "Leak check": "泄露检查", "See if your email is in known leaks.": "在应用中检查邮箱是否泄露。",
- "Make an ID": "注册账号", "Press the cloud": "点击云朵", "Free trial": "免费试用", "KRW 0": "0韩元", "7 days · 1 device · 20GB": "3个月 · 1台设备 · 每月20GB", "Start": "开始", "Pay": "支付",
+ "Make an ID": "注册账号", "Press the cloud": "点击云朵", "Free trial": "免费试用", "KRW 0": "0韩元", "7 days · 1 device · 20GB": "3个月 · 1台设备 · 每月50GB", "Start": "开始", "Pay": "支付",
  "From KRW 4,000": "4,000韩元起", "From KRW 17,500": "17,500韩元起", "From KRW 30,000": "30,000韩元起", "50GB a month": "按每月50GB",
  "Bluepine is in testing": "Bluepine 正在试运行", "7-day free trial is open": "免费试用已开放",
  "How many devices can I use?": "可以用几台设备？", "One by default. Paid users can add up to 4 more, KRW 3,000 per device per month.": "默认1台。付费用户最多可再加4台，每台每月3,000韩元。",
@@ -187,18 +187,18 @@ def init():
     if "quota" not in [c["name"] for c in q("PRAGMA table_info(payments)")]:
         q("ALTER TABLE payments ADD COLUMN quota INT DEFAULT 200")
     have = [c["name"] for c in q("PRAGMA table_info(users)")]
-    for col, kind in (("used", "INT DEFAULT 0"), ("period", "INT"), ("sub", "TEXT"), ("sub_uuid", "TEXT"), ("blocked", "INT DEFAULT 0"), ("strikes", "INT DEFAULT 0"), ("quota_set", "INT")):
+    for col, kind in (("used", "INT DEFAULT 0"), ("period", "INT"), ("sub", "TEXT"), ("sub_uuid", "TEXT"), ("blocked", "INT DEFAULT 0"), ("strikes", "INT DEFAULT 0"), ("quota_set", "INT"), ("zh", "INT DEFAULT 0")):
         if col not in have: q(f"ALTER TABLE users ADD COLUMN {col} {kind}")
     q("CREATE TABLE IF NOT EXISTS quotas(name TEXT, start INT, end INT, gb INT, pid INT)")
 
 # ---------- 월 데이터 한도 ----------
 GB = 1_000_000_000
-TRIAL_GB, DEFAULT_GB, MONTH = 20, 200, 30 * 86400
+TRIAL_GB, ZH_TRIAL_GB, DEFAULT_GB, MONTH = 20, 50, 200, 30 * 86400
 
 def quota_gb(u):
     """0은 무제한. 관리자가 정한 값이 있으면 그것이 먼저다. 체험은 20GB. 결제한 한도가 겹치면 큰 쪽, 기록이 없는 기존 계정은 200GB."""
     if u["quota_set"] is not None: return u["quota_set"]
-    if u["trial"]: return TRIAL_GB
+    if u["trial"]: return ZH_TRIAL_GB if u["zh"] else TRIAL_GB
     now = int(time.time())
     r = q("SELECT MAX(gb) AS gb FROM quotas WHERE name=? AND start<=? AND end>?", (u["name"], now, now))[0]
     return r["gb"] or DEFAULT_GB
@@ -949,7 +949,7 @@ def day(t): return time.strftime("%Y-%m-%d", time.gmtime(t + 32400))
 
 def sub_card(u, tok):
     """v2rayNG, Hiddify 같은 외부 앱(아이폰 포함)에 넣는 주소."""
-    if u["trial"] or u["expires"] <= time.time(): return "<p><small>유료 이용권을 쓰는 중에 만들 수 있어요.</small></p>"
+    if (u["trial"] and not u["zh"]) or u["expires"] <= time.time(): return "<p><small>유료 이용권을 쓰는 중에 만들 수 있어요.</small></p>"
     # 중계 서버가 허용한 주소(/me/remove)를 같이 쓴다
     def button(text): return f"<form method=post action=/me/remove>{tok}<input type=hidden name=device value=sub-link><button class=full>{text}</button></form>"
     note = "<small>Hiddify·v2rayNG 같은 앱에 넣어 쓰세요. 다른 사람과 나눠 쓰면 링크가 차단돼요. 재발급하면 예전 링크는 끊겨요.</small>"
@@ -1001,7 +1001,7 @@ def me_do(action: str, req: Request, csrf: str = Form(""), device: str = Form(""
         return r
     if action == "remove" and device == "sub-link":
         u = q("SELECT * FROM users WHERE name=?", (name,))[0]
-        if u["trial"] or not u["active"] or u["expires"] <= time.time(): return me_page(s, "<p class=err>유료 이용권을 쓰는 중에만 만들 수 있어요.</p>")
+        if (u["trial"] and not u["zh"]) or not u["active"] or u["expires"] <= time.time(): return me_page(s, "<p class=err>유료 이용권을 쓰는 중에만 만들 수 있어요.</p>")
         q("UPDATE users SET sub=?, sub_uuid=?, blocked=0 WHERE name=?", (secrets.token_urlsafe(24), str(uuid.uuid4()), name))
         link_ips.pop(name, None); link_since.pop(name, None)
         msg = "구독 링크를 새로 만들었어요."
@@ -1137,7 +1137,14 @@ def signup(req: Request, name: str = Form("", max_length=64), password: str = Fo
     except sqlite3.IntegrityError:
         return fail("이미 있는 아이디예요.", "That ID is taken.")
     q("INSERT INTO audit VALUES(?,?,?)", (int(now), "signup", name))
-    return get_page(f"<p class=ok><b>{html.escape(name)}</b> 계정을 만들었어요! {days}일 동안 무료예요. 아래에서 앱을 받아 로그인하세요.<br>Account created. Free for {days} days: download the app below and log in.<br>账号已创建，免费 {days} 天。请在下方下载应用并登录。</p>")
+    link = ""
+    if lang == "zh":  # 아이폰 등에서 Hiddify로 바로 쓸 수 있게 구독 링크를 같이 준다
+        token = secrets.token_urlsafe(24)
+        q("UPDATE users SET zh=1, sub=?, sub_uuid=? WHERE name=?", (token, str(uuid.uuid4()), name))
+        try: sync_xray()
+        except Exception as e: print("sync failed:", e)  # 1분 안에 다시 맞춰진다
+        link = f"<br><br><b>Hiddify 订阅链接（iPhone / 安卓 / 电脑）</b><br><input readonly value='{SUB_URL}/sub/{token}' onclick=this.select()><br><small>复制链接，在 Hiddify 中选择“从剪贴板添加”。每月 50GB。请勿分享给他人。</small>"
+    return get_page(f"<p class=ok><b>{html.escape(name)}</b> 계정을 만들었어요! {days}일 동안 무료예요. 아래에서 앱을 받아 로그인하세요.<br>Account created. Free for {days} days: download the app below and log in.<br>账号已创建，免费 {days} 天。请在下方下载应用并登录。{link}</p>")
 
 # ---- 개인정보처리방침 (Play 스토어 등록에 필요) ----
 CONTACT = os.environ.get("CONTACT_EMAIL", "")
