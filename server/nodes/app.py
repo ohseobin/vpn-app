@@ -638,20 +638,21 @@ def refund_amount(p):
     used = min(days, max(0, -(-(now - (p["start"] or p["at"])) // 86400)))
     return won * (days - used) // days
 
-def pay_page(notice="", status=200, who="", addon=0, zh=False):
+def pay_page(notice="", status=200, who="", addon=0, zh=False, nobank=False):
     extra = ZH_EXTRA if zh else 0
     def price(won): return yuan(won + extra) if zh else f"{won:,}원"
     account, paypal, coin = setting("payinfo"), setting("paypal"), setting("usdt")
+    if zh or nobank: account = ""  # 중국인에게는 국내 계좌를 보여주지 않는다
     if addon:
         plans = "".join(f"<option value=200:{m} data-krw={ADDON[m] * addon + extra} data-usd={usd_price(m, addon, 200, extra)}>{n} " + (f"({price(ADDON[m] * addon)})" if zh else f"(1대당 {ADDON[m]:,}원)") for m, (n, _) in PLANS.items())
     else:
         plans = "".join(f"<option value={g}:{m} data-krw={won + extra} data-usd={usd_price(m, 0, g, extra)}{' selected' if (g, m) == (200, 1) else ''}>월 {g}GB · {PLANS[m][0]} {price(won)}" for g, p in PRICES.items() for m, won in p.items())
     kinds = "".join(f"<option value={i}{' selected' if i == addon else ''}>" + (f"기기 {i}대 추가" if i else "이용권 (기기 1대)") for i in range(MAX_ADDON + 1))
-    bank = f"<p id=bank>받는 계좌<br><b>{html.escape(account)}</b>{'<br><span id=amount></span>' if zh else ''}</p>" if account else ""
+    bank = f"<p id=bank>받는 계좌<br><b>{html.escape(account)}</b></p>" if account else ""
     methods = ("<option value=bank>계좌이체" if account else "") + ("<option value=paypal>PayPal (해외 계정만)" if paypal else "") + ("<option value=usdt>코인 USDT (TRC20)" if coin else "")
     pp = f"""<div id=pp hidden><p>PayPal (해외 계정만)<br><a id=pplink target=_blank rel=noopener href=https://paypal.me/{paypal}><b></b></a></p><small>한국에서 만든 PayPal 계정으로는 보낼 수 없어요. 상품·서비스 결제로 보낸 뒤 완료 화면을 올려 주세요.</small></div>""" if paypal else ""
     cc = f"""<div id=cc hidden><p>USDT (TRC20) 받는 주소<br><b style=word-break:break-all>{coin}</b><br><b id=coinamt></b></p><small>TRC20 네트워크로만 보내 주세요. 다른 네트워크로 보내면 돌려받을 수 없어요. 아래에 거래 번호(TXID)를 적고 완료 화면을 올려 주세요.</small></div>""" if coin else ""
-    script = f"""<script>var m=document.getElementById("method"),pl=document.getElementById("plan");function pick(){{var k=m.value=="paypal",c=m.value=="usdt",u=pl.options[pl.selectedIndex].dataset.usd;var x=document.getElementById("pp");if(x){{x.hidden=!k;var a=document.getElementById("pplink");a.href="https://paypal.me/{paypal}/"+u+"USD";a.firstChild.textContent="$"+u+" 보내기"}}var y=document.getElementById("bank");if(y)y.hidden=k||c;var z=document.getElementById("cc");if(z){{z.hidden=!c;document.getElementById("coinamt").textContent=u+" USDT"}}var t=document.getElementById("amount");if(t)t.textContent="韩国转账金额："+Number(pl.options[pl.selectedIndex].dataset.krw).toLocaleString("en-US")+" 韩元"}}m.onchange=pl.onchange=pick;pick()</script>"""
+    script = f"""<script>var m=document.getElementById("method"),pl=document.getElementById("plan");function pick(){{var k=m.value=="paypal",c=m.value=="usdt",u=pl.options[pl.selectedIndex].dataset.usd;var x=document.getElementById("pp");if(x){{x.hidden=!k;var a=document.getElementById("pplink");a.href="https://paypal.me/{paypal}/"+u+"USD";a.firstChild.textContent="$"+u+" 보내기"}}var y=document.getElementById("bank");if(y)y.hidden=k||c;var z=document.getElementById("cc");if(z){{z.hidden=!c;document.getElementById("coinamt").textContent=u+" USDT"}}}}m.onchange=pl.onchange=pick;pick()</script>"""
     form = f"""{bank}{pp}{cc}<form method=post action=/pay enctype=multipart/form-data><select name=addon onchange="location='/pay?addon='+this.value">{kinds}</select><select name=plan id=plan>{plans}</select><select name=method id=method>{methods}</select><input name=name placeholder="Bluepine ID" value="{html.escape(who)}" required maxlength=32>
 <input name=password type=password placeholder="비밀번호" required maxlength=128><input name=depositor placeholder="입금자 이름 (PayPal은 계정 이름, 코인은 TXID)" required maxlength=64>
 <p>이체 완료 화면 캡처 (PNG/JPG, 5MB까지)</p><input name=shot type=file accept="image/png,image/jpeg" required><button>보내기</button></form>
@@ -662,16 +663,20 @@ input,button,select{{box-sizing:border-box;width:100%;margin-top:10px;padding:13
 button{{background:#2F6BFF;color:#fff;border:0;font-weight:700}}a{{color:#2F6BFF}}small,p{{color:#6B7890}}p b{{color:#16213A;font-size:19px}}</style>
 <h2>🌲 Bluepine 이용권</h2>{notice}{form}<p><a href=/me>내 계정</a> · <a href=/get>처음으로</a></p></html>""", status)
 
+def zh_account(name):
+    return bool(q("SELECT 1 FROM users WHERE name=? AND zh=1", (name,)))
+
 @app.get("/pay")
 def pay_get(req: Request, addon: int = 0):
     s = web_session(req)
-    return pay_page(who=s["name"] if s else "", addon=max(0, min(addon, MAX_ADDON)), zh=req.cookies.get("lang") == "zh")
+    who = s["name"] if s else ""
+    return pay_page(who=who, addon=max(0, min(addon, MAX_ADDON)), zh=req.cookies.get("lang") == "zh", nobank=zh_account(who))
 
 @app.post("/pay")
 def pay(req: Request, name: str = Form("", max_length=32), password: str = Form("", max_length=128), depositor: str = Form("", max_length=64), months: int = Form(1), addon: int = Form(0), plan: str = Form("", max_length=12), quota: int = Form(200), method: str = Form("bank", max_length=8), shot: UploadFile = File(...)):
     zh = req.cookies.get("lang") == "zh"
-    def fail(text): return pay_page(f"<p style=color:#FF8A8A>{text}</p>", 400, zh=zh)
-    if not setting({"paypal": "paypal", "usdt": "usdt"}.get(method, "payinfo")): return fail("결제는 준비 중이에요.")
+    def fail(text): return pay_page(f"<p style=color:#FF8A8A>{text}</p>", 400, zh=zh, nobank=zh_account(name))
+    if (method not in ("paypal", "usdt") and (zh or zh_account(name))) or not setting({"paypal": "paypal", "usdt": "usdt"}.get(method, "payinfo")): return fail("결제는 준비 중이에요.")
     if method == "usdt":
         depositor = depositor.strip().lower()
         if not re.fullmatch("[0-9a-f]{64}", depositor): return fail("거래 번호(TXID) 64자리를 적어 주세요.")
@@ -705,7 +710,7 @@ def pay(req: Request, name: str = Form("", max_length=32), password: str = Form(
     os.makedirs(receipts(), mode=0o700, exist_ok=True)
     with open(os.path.join(receipts(), digest), "wb") as f: f.write(data)
     if zh: q("UPDATE payments SET extra=? WHERE hash=?", (ZH_EXTRA, digest))
-    return pay_page("<p style=color:#5CE0A0>접수했어요! 입금을 확인한 뒤 기간을 늘려 드려요.</p>", zh=zh)
+    return pay_page("<p style=color:#5CE0A0>접수했어요! 입금을 확인한 뒤 기간을 늘려 드려요.</p>", zh=zh, nobank=zh_account(name))
 
 @app.get("/admin/receipt/{pid}")
 def receipt(pid: int, req: Request):
