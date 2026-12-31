@@ -240,6 +240,10 @@ class MainForm : Form
 
     string DeviceId()
     {
+        // 앱을 지웠다 깔아도 같은 값: 윈도우 설치 고유값 (서버에는 해시만 남는다)
+        using (var root = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64))
+        using (var key = root.OpenSubKey(@"SOFTWARE\Microsoft\Cryptography"))
+            if (key?.GetValue("MachineGuid") is string guid && guid.Length >= 8) return guid;
         var file = Path.Combine(Dir, "device");
         if (!File.Exists(file)) File.WriteAllText(file, Guid.NewGuid().ToString());
         return File.ReadAllText(file).Trim();

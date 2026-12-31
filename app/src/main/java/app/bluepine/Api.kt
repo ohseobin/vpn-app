@@ -1,6 +1,7 @@
 package app.bluepine
 
 import android.content.Context
+import android.provider.Settings
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -11,7 +12,9 @@ class ApiError(val code: Int, message: String) : Exception(message)
 object Api {
     fun prefs(c: Context) = c.getSharedPreferences("app", Context.MODE_PRIVATE)
 
-    fun deviceId(c: Context): String = prefs(c).getString("device", null)
+    /** 앱을 지웠다 깔아도 같은 값이어야 무료 체험이 기기당 한 번이 된다. */
+    fun deviceId(c: Context): String = Settings.Secure.getString(c.contentResolver, Settings.Secure.ANDROID_ID)?.takeIf { it.length >= 8 }
+        ?: prefs(c).getString("device", null)
         ?: UUID.randomUUID().toString().also { prefs(c).edit().putString("device", it).apply() }
 
     fun call(path: String, body: JSONObject? = null, token: String? = null): JSONObject {

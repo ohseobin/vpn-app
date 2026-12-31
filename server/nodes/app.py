@@ -29,7 +29,7 @@ SITE_ZH = {
  "Japan": "日本", "Singapore": "新加坡", "USA": "美国", "Ireland": "爱尔兰", "Tokyo": "东京", "Oregon": "俄勒冈", "Dublin": "都柏林",
  "One button": "一个按钮", "No settings to learn.": "无需任何设置。", "Another way when blocked": "被封锁时换条路", "Over 10 connection methods, switched automatically.": "10多种连接方式自动切换。",
  "No auto-billing": "不自动扣费", "You pay only when you choose to.": "只在您想付费时付费。", "Leak check": "泄露检查", "See if your email is in known leaks.": "在应用中检查邮箱是否泄露。",
- "Make an ID": "注册账号", "Press the cloud": "点击云朵", "Free trial": "免费试用", "KRW 0": "0韩元", "7 days · 1 device · 20GB": "3个月 · 1台设备 · 每月50GB", "Start": "开始", "Pay": "支付",
+ "Make an ID": "注册账号", "Press the cloud": "点击云朵", "Free trial": "免费试用", "KRW 0": "0韩元", "7 days · 1 device · 20GB": "3个月 · 1台设备 · 每月200GB", "Start": "开始", "Pay": "支付",
  "From KRW 4,000": "4,000韩元起", "From KRW 17,500": "17,500韩元起", "From KRW 30,000": "30,000韩元起", "50GB a month": "按每月50GB",
  "Bluepine is in testing": "Bluepine 正在试运行", "7-day free trial is open": "免费试用已开放",
  "How many devices can I use?": "可以用几台设备？", "One by default. Paid users can add up to 4 more, KRW 3,000 per device per month.": "默认1台。付费用户最多可再加4台，每台每月3,000韩元。",
@@ -193,7 +193,7 @@ def init():
 
 # ---------- 월 데이터 한도 ----------
 GB = 1_000_000_000
-TRIAL_GB, ZH_TRIAL_GB, DEFAULT_GB, MONTH = 20, 50, 200, 30 * 86400
+TRIAL_GB, ZH_TRIAL_GB, DEFAULT_GB, MONTH = 20, 200, 200, 30 * 86400
 
 def quota_gb(u):
     """0은 무제한. 관리자가 정한 값이 있으면 그것이 먼저다. 체험은 20GB. 결제한 한도가 겹치면 큰 쪽, 기록이 없는 기존 계정은 200GB."""
@@ -1143,7 +1143,7 @@ def signup(req: Request, name: str = Form("", max_length=64), password: str = Fo
         q("UPDATE users SET zh=1, sub=?, sub_uuid=? WHERE name=?", (token, str(uuid.uuid4()), name))
         try: sync_xray()
         except Exception as e: print("sync failed:", e)  # 1분 안에 다시 맞춰진다
-        link = f"<br><br><b>Hiddify 订阅链接（iPhone / 安卓 / 电脑）</b><br><input readonly value='{SUB_URL}/sub/{token}' onclick=this.select()><br><small>复制链接，在 Hiddify 中选择“从剪贴板添加”。每月 50GB。请勿分享给他人。</small>"
+        link = f"<br><br><b>Hiddify 订阅链接（iPhone / 安卓 / 电脑）</b><br><input readonly value='{SUB_URL}/sub/{token}' onclick=this.select()><br><small>复制链接，在 Hiddify 中选择“从剪贴板添加”。每月 200GB。请勿分享给他人。</small>"
     return get_page(f"<p class=ok><b>{html.escape(name)}</b> 계정을 만들었어요! {days}일 동안 무료예요. 아래에서 앱을 받아 로그인하세요.<br>Account created. Free for {days} days: download the app below and log in.<br>账号已创建，免费 {days} 天。请在下方下载应用并登录。{link}</p>")
 
 # ---- 개인정보처리방침 (Play 스토어 등록에 필요) ----
