@@ -1066,7 +1066,7 @@ def get_page(notice="", status=200):
         ("The install is blocked on my phone.", "폰에서 설치가 막혀요.", "Android may warn about apps from outside the Play Store. Check the message before you choose to continue.", "플레이 스토어 밖의 앱은 안드로이드가 경고할 수 있어요. 안내를 확인한 뒤 진행해 주세요.")])
     return HTMLResponse(f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Bluepine VPN</title><style>{SITE_CSS}</style>
-<header><div class="wrap bar"><a class=logo href=#top>🌲 Bluepine</a><nav><a href=#download>{L("Download", "다운로드")}</a><a href=#why>{L("Why", "왜 블루파인")}</a><a href=#price>{L("Pricing", "요금")}</a><a href=#refund>{L("Refunds", "환불")}</a><a href=#help>{L("Support", "고객센터")}</a><a href=/login>{L("My account", "내 계정")}</a></nav><a href=/login style=font-size:14px;font-weight:700;white-space:nowrap>{L("Log in", "로그인")}</a><button id=lang type=button>English</button><a class=cta href=#signup>{L("Sign up", "회원가입")}</a></div></header>
+<header><div class="wrap bar"><a class=logo href=#top>🌲 Bluepine</a><nav><a href=#download>{L("Download", "다운로드")}</a><a href=#why>{L("Why", "왜 블루파인")}</a><a href=#price>{L("Pricing", "요금")}</a><a href=#refund>{L("Refunds", "환불")}</a><a href=#help>{L("Support", "고객센터")}</a><a href=https://net.delistapp.com/>DelistNet</a><a href=/login>{L("My account", "내 계정")}</a></nav><a href=/login style=font-size:14px;font-weight:700;white-space:nowrap>{L("Log in", "로그인")}</a><button id=lang type=button>English</button><a class=cta href=#signup>{L("Sign up", "회원가입")}</a></div></header>
 <main id=top>{notice}
 <section class="wrap hero"><div><span class=tag>{L("7 days free", "7일 무료 체험")}</span><h1>{L("Connect with<br><u>one button</u>", "버튼 하나로<br><u>간편하게 연결</u>")}</h1>
 <p>{L("A simple VPN for Android and Windows. No auto-billing.", "안드로이드와 윈도우에서 쓰는 VPN. 자동 결제가 없어요.")}</p>
@@ -1083,6 +1083,7 @@ def get_page(notice="", status=200):
 <section class=wrap id=download><h2>{L("Download", "다운로드")}</h2><p class=lead>{L("Android: allow installs from this source when asked. Windows: extract all files, then run Bluepine.exe.", '안드로이드는 "이 출처 허용"을 켜 주세요. 윈도우는 압축을 모두 풀고 Bluepine.exe를 실행하세요.')}</p>
 <div class=dls>{button("apk", "Android")}{button("windows", "Windows")}</div></section>
 <section class=wrap><h2>{L("Server locations", "서버 위치")}</h2><ul class=servers>{servers}</ul></section>
+<section class=wrap><h2>DelistNet</h2><p class=lead>{L("Free encrypted DNS app by delistapp. It does not change your IP address.", "delistapp의 무료 암호화 DNS 앱이에요. IP 주소는 바뀌지 않아요.")} <a href=https://net.delistapp.com/>net.delistapp.com</a></p></section>
 <section class="wrap split" id=help><div><h3>{L("Notices", "공지사항")}</h3><ul class=notices>{notices}</ul></div><div><h3>{L("Questions", "자주 묻는 질문")}</h3>{faq}</div></section>
 </main>
 <footer><div class=wrap><b>🌲 Bluepine VPN</b><p>{L("Test version, may not connect on every network. Some countries restrict VPN use; check local law first.", "시험 버전이라 연결되지 않을 수 있어요. VPN을 제한하는 나라가 있으니 현지 법을 먼저 확인해 주세요.")}</p></div></footer>
