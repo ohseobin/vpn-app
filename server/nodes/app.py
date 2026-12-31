@@ -29,10 +29,10 @@ SITE_ZH = {
  "Japan": "日本", "Singapore": "新加坡", "USA": "美国", "Ireland": "爱尔兰", "Tokyo": "东京", "Oregon": "俄勒冈", "Dublin": "都柏林",
  "One button": "一个按钮", "No settings to learn.": "无需任何设置。", "Another way when blocked": "被封锁时换条路", "Over 10 connection methods, switched automatically.": "10多种连接方式自动切换。",
  "No auto-billing": "不自动扣费", "You pay only when you choose to.": "只在您想付费时付费。", "Leak check": "泄露检查", "See if your email is in known leaks.": "在应用中检查邮箱是否泄露。",
- "Make an ID": "注册账号", "Press the cloud": "点击云朵", "Free trial": "免费试用", "KRW 0": "0韩元", "7 days · 1 device · 20GB": "3个月 · 1台设备 · 每月200GB", "Start": "开始", "Pay": "支付",
- "From KRW 4,000": "¥25起（5,000韩元）", "From KRW 17,500": "¥92.5起（18,500韩元）", "From KRW 30,000": "¥155起（31,000韩元）", "50GB a month": "按每月50GB",
+ "Make an ID": "注册账号", "Press the cloud": "点击云朵", "Free trial": "免费试用", "$0": "¥0", "7 days · 1 device · 20GB": "3个月 · 1台设备 · 每月200GB", "Start": "开始", "Pay": "支付",
+ "From $3": "¥25起", "From $12": "¥92.5起", "From $21": "¥155起", "50GB a month": "按每月50GB",
  "Bluepine is in testing": "Bluepine 正在试运行", "7-day free trial is open": "免费试用已开放",
- "How many devices can I use?": "可以用几台设备？", "One by default. Paid users can add up to 4 more, KRW 3,000 per device per month.": "默认1台。付费用户最多可再加4台，每台每月4,000韩元（约¥20）。",
+ "How many devices can I use?": "可以用几台设备？", "One by default. Paid users can add up to 4 more, $2 per device per month.": "默认1台。付费用户最多可再加4台，每台每月¥20。",
  "Does it work in China?": "在中国能用吗？", "It is built to get around blocking like China's, but we have not tested it there yet. Try the free trial first and keep a backup.": "本应用为应对类似中国的网络封锁而设计，但尚未在当地测试。请先免费试用，并准备其他联系方式。",
  "Is there an iPhone app?": "有 iPhone 应用吗？", "Not yet. Android and Windows only.": "暂时没有，仅支持安卓和 Windows。",
  "The install is blocked on my phone.": "手机无法安装。", "Android may warn about apps from outside the Play Store. Check the message before you choose to continue.": "安卓可能会对 Play 商店以外的应用发出警告，请确认提示内容后再决定是否继续。",
@@ -136,6 +136,8 @@ PNG나 JPG 화면 캡처만 올릴 수 있어요.=只能上传 PNG 或 JPG 截�
 ZH_PAIRS = sorted((line.split("=", 1) for line in PAGE_ZH.split("\n")), key=lambda p: -len(p[0]))
 
 def to_zh(page):
+    page = re.sub(r"(\d[\d,]*)<i></i>원", lambda m: yuan(int(m[1].replace(",", "")) + ZH_EXTRA), page)  # 가격표
+    page = re.sub(r"(\d[\d,]*)원", lambda m: yuan(int(m[1].replace(",", ""))), page)  # 낸 금액
     for ko, zh in ZH_PAIRS:
         page = page.replace(ko, zh)
     return page.replace("<html lang=ko>", "<html lang=zh-CN>")
@@ -632,17 +634,17 @@ def refund_amount(p):
 
 def pay_page(notice="", status=200, who="", addon=0, zh=False):
     extra = ZH_EXTRA if zh else 0
-    def won_text(won): return f"{won + extra:,}원" + (f" (约 {yuan(won + extra)})" if zh else "")
+    def price(won): return yuan(won + extra) if zh else f"{won:,}원"
     account, paypal = setting("payinfo"), setting("paypal")
     if addon:
-        plans = "".join(f"<option value=200:{m} data-usd={usd_price(m, addon or 1, 200, extra) if addon < 2 else round(ADDON_USD[m] * addon + (ZH_EXTRA_USD if zh else 0), 2)}>{n} (1대당 {ADDON[m]:,}원{f' · 합계 {won_text(ADDON[m] * addon)}' if zh else ''})" for m, (n, _) in PLANS.items())
+        plans = "".join(f"<option value=200:{m} data-krw={ADDON[m] * addon + extra} data-usd={usd_price(m, addon, 200, extra)}>{n} " + (f"({price(ADDON[m] * addon)})" if zh else f"(1대당 {ADDON[m]:,}원)") for m, (n, _) in PLANS.items())
     else:
-        plans = "".join(f"<option value={g}:{m} data-usd={usd_price(m, 0, g, extra)}{' selected' if (g, m) == (200, 1) else ''}>월 {g}GB · {PLANS[m][0]} {won_text(won)}" for g, p in PRICES.items() for m, won in p.items())
+        plans = "".join(f"<option value={g}:{m} data-krw={won + extra} data-usd={usd_price(m, 0, g, extra)}{' selected' if (g, m) == (200, 1) else ''}>월 {g}GB · {PLANS[m][0]} {price(won)}" for g, p in PRICES.items() for m, won in p.items())
     kinds = "".join(f"<option value={i}{' selected' if i == addon else ''}>" + (f"기기 {i}대 추가" if i else "이용권 (기기 1대)") for i in range(MAX_ADDON + 1))
-    bank = f"<p id=bank>받는 계좌<br><b>{html.escape(account)}</b></p>" if account else ""
+    bank = f"<p id=bank>받는 계좌<br><b>{html.escape(account)}</b>{'<br><span id=amount></span>' if zh else ''}</p>" if account else ""
     methods = ("<option value=bank>계좌이체" if account else "") + ("<option value=paypal>PayPal (해외 계정만)" if paypal else "")
     pp = f"""<div id=pp hidden><p>PayPal (해외 계정만)<br><a id=pplink target=_blank rel=noopener href=https://paypal.me/{paypal}><b></b></a></p><small>한국에서 만든 PayPal 계정으로는 보낼 수 없어요. 상품·서비스 결제로 보낸 뒤 완료 화면을 올려 주세요.</small></div>""" if paypal else ""
-    script = f"""<script>var m=document.getElementById("method"),pl=document.getElementById("plan");function pick(){{var k=m.value=="paypal",u=pl.options[pl.selectedIndex].dataset.usd;var x=document.getElementById("pp");if(x){{x.hidden=!k;var a=document.getElementById("pplink");a.href="https://paypal.me/{paypal}/"+u+"USD";a.firstChild.textContent="$"+u+" 보내기"}}var y=document.getElementById("bank");if(y)y.hidden=k}}m.onchange=pl.onchange=pick;pick()</script>"""
+    script = f"""<script>var m=document.getElementById("method"),pl=document.getElementById("plan");function pick(){{var k=m.value=="paypal",u=pl.options[pl.selectedIndex].dataset.usd;var x=document.getElementById("pp");if(x){{x.hidden=!k;var a=document.getElementById("pplink");a.href="https://paypal.me/{paypal}/"+u+"USD";a.firstChild.textContent="$"+u+" 보내기"}}var y=document.getElementById("bank");if(y)y.hidden=k;var t=document.getElementById("amount");if(t)t.textContent="韩国转账金额："+Number(pl.options[pl.selectedIndex].dataset.krw).toLocaleString("en-US")+" 韩元"}}m.onchange=pl.onchange=pick;pick()</script>"""
     form = f"""{bank}{pp}<form method=post action=/pay enctype=multipart/form-data><select name=addon onchange="location='/pay?addon='+this.value">{kinds}</select><select name=plan id=plan>{plans}</select><select name=method id=method>{methods}</select><input name=name placeholder="Bluepine ID" value="{html.escape(who)}" required maxlength=32>
 <input name=password type=password placeholder="비밀번호" required maxlength=128><input name=depositor placeholder="입금자 이름 (PayPal은 계정 이름)" required maxlength=30>
 <p>이체 완료 화면 캡처 (PNG/JPG, 5MB까지)</p><input name=shot type=file accept="image/png,image/jpeg" required><button>보내기</button></form>
@@ -982,7 +984,7 @@ def me_page(s, notice=""):
         if p["status"] != "approve": return ""
         return f"<details><summary>환불 신청 (지금 약 {refund_amount(p):,}원)</summary><form method=post action=/me/refund>{tok}<input type=hidden name=pid value={p['id']}><input name=contact placeholder='연락받을 이메일 또는 카톡 ID' required maxlength=60><button class=full>신청하기</button></form></details>"
     pays = "".join(f"<div class=row><div><b>{product(p['months'], p['addon'], p['quota'], p['extra'])[0]}</b><small>{day(p['at'])} · {product(p['months'], p['addon'], p['quota'], p['extra'])[1]:,}원</small></div><span>{states.get(p['status'], p['status'])}</span></div>{refund_form(p)}" for p in q("SELECT * FROM payments WHERE name=? ORDER BY at DESC LIMIT 10", (u["name"],))) or "<p><small>결제 내역이 없어요.</small></p>"
-    prices = " · ".join(f"{PLANS[m][0]} {won:,}원" for m, won in ADDON.items())
+    prices = " · ".join(f"{PLANS[m][0]} {won:,}<i></i>원" for m, won in ADDON.items())
     add = "<a class='btn full' style=text-align:center href='/pay?addon=1'>기기 추가하기</a>" if not u["trial"] and u["expires"] > now else "<p><small>유료 이용권을 쓰는 중에 살 수 있어요.</small></p>"
     return account_page(f"""<h1>{html.escape(u['name'])}님</h1>{notice}
 <div class=card><small>{state} · {day(u['expires'])}까지</small><div class=big>{left}일 남음</div><a class='btn full' style=text-align:center href=/pay>이용 기간 연장</a></div>
@@ -1249,15 +1251,15 @@ def get_page(notice="", status=200):
     def plan(en, ko, price_en, price_ko, note_en, note_ko, href, act_en, act_ko, badge="", hot=""):
         tag = f"<em>{badge}</em>" if badge else ""
         return f"<div class='plan {hot}'>{tag}<b>{L(en, ko)}</b><strong>{L(price_en, price_ko)}</strong><p>{L(note_en, note_ko)}</p><a href={href}>{L(act_en, act_ko)}</a></div>"
-    plans = (plan("Free trial", "무료 체험", "KRW 0", "0원", "7 days · 1 device · 20GB", "7일 · 기기 1대 · 20GB", "#signup", "Start", "시작하기")
-        + plan("1 month", "1개월", "From KRW 4,000", "4,000원부터", "50GB a month", "월 50GB 기준", "/pay", "Pay", "결제하기")
-        + plan("6 months", "6개월", "From KRW 17,500", "17,500원부터", "50GB a month", "월 50GB 기준", "/pay", "Pay", "결제하기", L("27% off", "27% 할인"))
-        + plan("1 year", "1년", "From KRW 30,000", "30,000원부터", "50GB a month", "월 50GB 기준", "/pay", "Pay", "결제하기", L("37% off", "37% 할인"), "hot"))
+    plans = (plan("Free trial", "무료 체험", "$0", "0원", "7 days · 1 device · 20GB", "7일 · 기기 1대 · 20GB", "#signup", "Start", "시작하기")
+        + plan("1 month", "1개월", "From $3", "4,000원부터", "50GB a month", "월 50GB 기준", "/pay", "Pay", "결제하기")
+        + plan("6 months", "6개월", "From $12", "17,500원부터", "50GB a month", "월 50GB 기준", "/pay", "Pay", "결제하기", L("27% off", "27% 할인"))
+        + plan("1 year", "1년", "From $21", "30,000원부터", "50GB a month", "월 50GB 기준", "/pay", "Pay", "결제하기", L("37% off", "37% 할인"), "hot"))
     notices = "".join(f"<li><span>{L(a, b)}</span><time>{d}</time></li>" for a, b, d in [
         ("Bluepine is in testing", "블루파인은 시험 운영 중이에요", "2026.12.24"),
         ("7-day free trial is open", "7일 무료 체험을 시작했어요", "2026.12.24")])
     faq = "".join(f"<details><summary>{L(a, b)}</summary><p>{L(c, d)}</p></details>" for a, b, c, d in [
-        ("How many devices can I use?", "기기는 몇 대까지 되나요?", "One by default. Paid users can add up to 4 more, KRW 3,000 per device per month.", "기본 1대예요. 유료 이용 중에는 최대 4대까지 추가할 수 있어요 (1대당 월 3,000원)."),
+        ("How many devices can I use?", "기기는 몇 대까지 되나요?", "One by default. Paid users can add up to 4 more, $2 per device per month.", "기본 1대예요. 유료 이용 중에는 최대 4대까지 추가할 수 있어요 (1대당 월 3,000원)."),
         ("Does it work in China?", "중국에서 되나요?", "It is built to get around blocking like China's, but we have not tested it there yet. Try the free trial first and keep a backup.", "중국 같은 차단을 우회하도록 만들었어요. 다만 현지 시험은 아직이라, 7일 무료 체험으로 먼저 확인하고 다른 연락 수단도 준비해 주세요."),
         ("Is there an iPhone app?", "아이폰 앱이 있나요?", "Not yet. Android and Windows only.", "아직 없어요. 안드로이드와 윈도우만 있어요."),
         ("The install is blocked on my phone.", "폰에서 설치가 막혀요.", "Android may warn about apps from outside the Play Store. Check the message before you choose to continue.", "플레이 스토어 밖의 앱은 안드로이드가 경고할 수 있어요. 안내를 확인한 뒤 진행해 주세요.")])
@@ -1271,7 +1273,7 @@ def get_page(notice="", status=200):
 <div class=phone aria-hidden=true>{MASCOT}<b>{L("Connected", "연결됨")}</b><small>🇯🇵 {L("Japan · Tokyo", "일본 · 도쿄")}</small><div class=sw></div></div></section>
 <section class=wrap id=why><h2>{L("Why Bluepine?", "왜 블루파인?")}</h2><div class=cards>{cards}</div>
 <div class=steps>{steps}</div></section>
-<section class="wrap" id=price><h2>{L("Choose a plan", "이용권 선택")}</h2><p class=lead>{L("Pay by Korean bank transfer, or PayPal from outside Korea. Time is added after we confirm it.", "계좌이체(해외는 PayPal)로 결제하면 확인 후 기간이 늘어나요.")}</p><div class=plans>{plans}</div><table style="width:100%;margin-top:18px;text-align:center;border-collapse:collapse"><tr><th>{L("Data / month", "월 데이터")}</th><th>{L("1 month", "1개월")}</th><th>{L("6 months", "6개월")}</th><th>{L("1 year", "1년")}</th></tr>{"".join(f"<tr><td style=padding:8px><b>{g}GB</b></td>" + "".join(f"<td>{L(f'{w:,} KRW', f'{w:,}원', f'{yuan(w + ZH_EXTRA)}<br><small>{w + ZH_EXTRA:,}韩元</small>')}</td>" for w in p.values()) + "</tr>" for g, p in PRICES.items())}</table></section>
+<section class="wrap" id=price><h2>{L("Choose a plan", "이용권 선택")}</h2><p class=lead>{L("Pay by Korean bank transfer, or PayPal from outside Korea. Time is added after we confirm it.", "계좌이체(해외는 PayPal)로 결제하면 확인 후 기간이 늘어나요.")}</p><div class=plans>{plans}</div><table style="width:100%;margin-top:18px;text-align:center;border-collapse:collapse"><tr><th>{L("Data / month", "월 데이터")}</th><th>{L("1 month", "1개월")}</th><th>{L("6 months", "6개월")}</th><th>{L("1 year", "1년")}</th></tr>{"".join(f"<tr><td style=padding:8px><b>{g}GB</b></td>" + "".join(f"<td>{L(f'${USD[g][m]}', f'{w:,}원', yuan(w + ZH_EXTRA))}</td>" for m, w in p.items()) + "</tr>" for g, p in PRICES.items())}</table></section>
 <section class=wrap id=refund><h2>{L("Refunds", "환불 안내")}</h2><div class=refund><p><b>{L("Within 7 days of payment", "결제 후 7일 이내")}</b><span>{L("Full refund", "전액 환불")}</span></p><p><b>{L("After 7 days", "7일이 지나면")}</b><span>{L("Unused days refunded", "안 쓴 기간만큼 환불")}</span></p><p><b>{L("How", "신청 방법")}</b><span><a href=/login>{L("My account &gt; Payments", "내 계정 &gt; 결제 내역")}</a></span></p></div></section>
 <section class=band id=signup><div class="wrap split"><div><h2>{L("Try it free for 7 days", "7일 무료로 써 보세요")}</h2><p>{L("Make an ID, download the app, and log in. No payment info needed.", "아이디를 만들고 앱을 받아 로그인하면 끝이에요. 결제 정보는 필요 없어요.")}</p></div>
 <form method=post action=/signup><input name=name aria-label=ID placeholder="ID (3-20, A-Z 0-9)" pattern="[A-Za-z0-9_-]{{3,20}}" autocomplete=username required>
