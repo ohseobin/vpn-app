@@ -22,7 +22,7 @@ SITE_ZH = {
  "Download": "下载", "Free encrypted DNS app by delistapp. It does not change your IP address.": "delistapp 的免费加密 DNS 应用。不会改变您的 IP 地址。",
  "Full refund": "全额退款", "Get the app": "下载应用", "How": "申请方法", "Japan · Tokyo": "日本 · 东京", "Log in": "登录",
  "Make an ID, download the app, and log in. No payment info needed.": "注册账号、下载应用、登录即可。无需支付信息。", "My account": "我的账号",
- "My account &gt; Payments": "我的账号 &gt; 支付记录", "Notices": "公告", "Pay by Korean bank transfer, or PayPal from outside Korea. Time is added after we confirm it.": "支持韩国银行转账，韩国以外账户可用 PayPal。确认到账后延长使用期限。",
+ "My account &gt; Payments": "我的账号 &gt; 支付记录", "Notices": "公告", "Pay by Korean bank transfer, PayPal from outside Korea, or USDT. Time is added after we confirm it.": "支持韩国银行转账、PayPal（韩国以外账户）和 USDT。确认到账后延长使用期限。",
  "Pricing": "价格", "Questions": "常见问题", "Refunds": "退款", "Server locations": "服务器位置", "Sign up": "注册", "Start free": "免费开始", "Support": "客服",
  "Test version, may not connect on every network. Some countries restrict VPN use; check local law first.": "测试版本，部分网络可能无法连接。中国大陆等地区限制使用未经批准的 VPN，请先了解当地法律。",
  "Try it free for 7 days": "免费试用3个月", "Unused days refunded": "按未使用天数退款", "Why": "优势", "Why Bluepine?": "为什么选择 Bluepine？", "Within 7 days of payment": "付款后7天内",
@@ -40,9 +40,14 @@ SITE_ZH = {
 SIGNUP_ZH = {"ID: 3-20 letters or numbers.": "账号为3~20位字母或数字。", "Password: at least 8 characters.": "密码至少8位。",
  "One free trial per day.": "每天只能注册一次免费试用。", "Today's free trials are full.": "今天的免费名额已满。", "That ID is taken.": "该账号已存在。"}
 # 로그인·내 계정·결제 화면: 한국어 문구를 바꿔 넣는다
-PAGE_ZH = """PayPal (해외 계정만)=PayPal（仅限韩国以外账户）
+PAGE_ZH = """코인 USDT (TRC20)=加密货币 USDT (TRC20)
+USDT (TRC20) 받는 주소=USDT (TRC20) 收款地址
+TRC20 네트워크로만 보내 주세요. 다른 네트워크로 보내면 돌려받을 수 없어요. 아래에 거래 번호(TXID)를 적고 완료 화면을 올려 주세요.=仅限 TRC20 网络，发错网络无法找回。请在下方填写交易哈希（TXID）并上传完成截图。
+거래 번호(TXID) 64자리를 적어 주세요.=请填写64位交易哈希（TXID）。
+이미 사용한 거래 번호예요.=该交易哈希已使用过。
+입금자 이름 (PayPal은 계정 이름, 코인은 TXID)=汇款人姓名（PayPal 填账户名，加密货币填 TXID）
+PayPal (해외 계정만)=PayPal（仅限韩国以外账户）
 한국에서 만든 PayPal 계정으로는 보낼 수 없어요. 상품·서비스 결제로 보낸 뒤 완료 화면을 올려 주세요.=韩国注册的 PayPal 账户无法付款。请选择“商品和服务”付款，然后上传完成截图。
-입금자 이름 (PayPal은 계정 이름)=汇款人姓名（PayPal 请填账户名）
  보내기"= 付款"
 계좌이체=银行转账
 대</h2>=台</h2>
@@ -596,6 +601,7 @@ MAX_ADDON = 4
 USD = {50: {1: 3, 6: 12, 12: 21}, 200: {1: 6, 6: 25, 12: 42}, 500: {1: 10, 6: 43, 12: 72}}
 ADDON_USD = {1: 2, 6: 11, 12: 21}
 PAYPAL_TAG = "PayPal · "
+COIN_TAG = "USDT · "  # USDT(TRC20). 금액은 달러 가격과 같다
 # 중국어 화면: 원화에 1,000원을 더해 팔고 위안은 참고로 보여준다 (2026-12 환율 약 200원)
 ZH_EXTRA, ZH_EXTRA_USD, KRW_PER_CNY = 1000, 0.7, 200
 
@@ -635,20 +641,21 @@ def refund_amount(p):
 def pay_page(notice="", status=200, who="", addon=0, zh=False):
     extra = ZH_EXTRA if zh else 0
     def price(won): return yuan(won + extra) if zh else f"{won:,}원"
-    account, paypal = setting("payinfo"), setting("paypal")
+    account, paypal, coin = setting("payinfo"), setting("paypal"), setting("usdt")
     if addon:
         plans = "".join(f"<option value=200:{m} data-krw={ADDON[m] * addon + extra} data-usd={usd_price(m, addon, 200, extra)}>{n} " + (f"({price(ADDON[m] * addon)})" if zh else f"(1대당 {ADDON[m]:,}원)") for m, (n, _) in PLANS.items())
     else:
         plans = "".join(f"<option value={g}:{m} data-krw={won + extra} data-usd={usd_price(m, 0, g, extra)}{' selected' if (g, m) == (200, 1) else ''}>월 {g}GB · {PLANS[m][0]} {price(won)}" for g, p in PRICES.items() for m, won in p.items())
     kinds = "".join(f"<option value={i}{' selected' if i == addon else ''}>" + (f"기기 {i}대 추가" if i else "이용권 (기기 1대)") for i in range(MAX_ADDON + 1))
     bank = f"<p id=bank>받는 계좌<br><b>{html.escape(account)}</b>{'<br><span id=amount></span>' if zh else ''}</p>" if account else ""
-    methods = ("<option value=bank>계좌이체" if account else "") + ("<option value=paypal>PayPal (해외 계정만)" if paypal else "")
+    methods = ("<option value=bank>계좌이체" if account else "") + ("<option value=paypal>PayPal (해외 계정만)" if paypal else "") + ("<option value=usdt>코인 USDT (TRC20)" if coin else "")
     pp = f"""<div id=pp hidden><p>PayPal (해외 계정만)<br><a id=pplink target=_blank rel=noopener href=https://paypal.me/{paypal}><b></b></a></p><small>한국에서 만든 PayPal 계정으로는 보낼 수 없어요. 상품·서비스 결제로 보낸 뒤 완료 화면을 올려 주세요.</small></div>""" if paypal else ""
-    script = f"""<script>var m=document.getElementById("method"),pl=document.getElementById("plan");function pick(){{var k=m.value=="paypal",u=pl.options[pl.selectedIndex].dataset.usd;var x=document.getElementById("pp");if(x){{x.hidden=!k;var a=document.getElementById("pplink");a.href="https://paypal.me/{paypal}/"+u+"USD";a.firstChild.textContent="$"+u+" 보내기"}}var y=document.getElementById("bank");if(y)y.hidden=k;var t=document.getElementById("amount");if(t)t.textContent="韩国转账金额："+Number(pl.options[pl.selectedIndex].dataset.krw).toLocaleString("en-US")+" 韩元"}}m.onchange=pl.onchange=pick;pick()</script>"""
-    form = f"""{bank}{pp}<form method=post action=/pay enctype=multipart/form-data><select name=addon onchange="location='/pay?addon='+this.value">{kinds}</select><select name=plan id=plan>{plans}</select><select name=method id=method>{methods}</select><input name=name placeholder="Bluepine ID" value="{html.escape(who)}" required maxlength=32>
-<input name=password type=password placeholder="비밀번호" required maxlength=128><input name=depositor placeholder="입금자 이름 (PayPal은 계정 이름)" required maxlength=30>
+    cc = f"""<div id=cc hidden><p>USDT (TRC20) 받는 주소<br><b style=word-break:break-all>{coin}</b><br><b id=coinamt></b></p><small>TRC20 네트워크로만 보내 주세요. 다른 네트워크로 보내면 돌려받을 수 없어요. 아래에 거래 번호(TXID)를 적고 완료 화면을 올려 주세요.</small></div>""" if coin else ""
+    script = f"""<script>var m=document.getElementById("method"),pl=document.getElementById("plan");function pick(){{var k=m.value=="paypal",c=m.value=="usdt",u=pl.options[pl.selectedIndex].dataset.usd;var x=document.getElementById("pp");if(x){{x.hidden=!k;var a=document.getElementById("pplink");a.href="https://paypal.me/{paypal}/"+u+"USD";a.firstChild.textContent="$"+u+" 보내기"}}var y=document.getElementById("bank");if(y)y.hidden=k||c;var z=document.getElementById("cc");if(z){{z.hidden=!c;document.getElementById("coinamt").textContent=u+" USDT"}}var t=document.getElementById("amount");if(t)t.textContent="韩国转账金额："+Number(pl.options[pl.selectedIndex].dataset.krw).toLocaleString("en-US")+" 韩元"}}m.onchange=pl.onchange=pick;pick()</script>"""
+    form = f"""{bank}{pp}{cc}<form method=post action=/pay enctype=multipart/form-data><select name=addon onchange="location='/pay?addon='+this.value">{kinds}</select><select name=plan id=plan>{plans}</select><select name=method id=method>{methods}</select><input name=name placeholder="Bluepine ID" value="{html.escape(who)}" required maxlength=32>
+<input name=password type=password placeholder="비밀번호" required maxlength=128><input name=depositor placeholder="입금자 이름 (PayPal은 계정 이름, 코인은 TXID)" required maxlength=64>
 <p>이체 완료 화면 캡처 (PNG/JPG, 5MB까지)</p><input name=shot type=file accept="image/png,image/jpeg" required><button>보내기</button></form>
-<small>관리자가 입금을 확인하면 이용 기간이 늘어나요. 캡처는 확인 후 삭제해요. 계좌번호는 가리고 올려도 돼요.</small>{script}""" if account or paypal else "<p>결제는 준비 중이에요.</p>"
+<small>관리자가 입금을 확인하면 이용 기간이 늘어나요. 캡처는 확인 후 삭제해요. 계좌번호는 가리고 올려도 돼요.</small>{script}""" if account or paypal or coin else "<p>결제는 준비 중이에요.</p>"
     return HTMLResponse(f"""<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Bluepine 이용권</title>
 <style>body{{background:#F5F8FF;color:#16213A;font:16px/1.7 system-ui,sans-serif;max-width:440px;margin:0 auto;padding:30px 20px;text-align:center;word-break:keep-all}}
 input,button,select{{box-sizing:border-box;width:100%;margin-top:10px;padding:13px;border-radius:13px;border:1px solid #DCE3F0;background:#fff;color:#16213A;font:inherit}}
@@ -661,10 +668,15 @@ def pay_get(req: Request, addon: int = 0):
     return pay_page(who=s["name"] if s else "", addon=max(0, min(addon, MAX_ADDON)), zh=req.cookies.get("lang") == "zh")
 
 @app.post("/pay")
-def pay(req: Request, name: str = Form("", max_length=32), password: str = Form("", max_length=128), depositor: str = Form("", max_length=30), months: int = Form(1), addon: int = Form(0), plan: str = Form("", max_length=12), quota: int = Form(200), method: str = Form("bank", max_length=8), shot: UploadFile = File(...)):
+def pay(req: Request, name: str = Form("", max_length=32), password: str = Form("", max_length=128), depositor: str = Form("", max_length=64), months: int = Form(1), addon: int = Form(0), plan: str = Form("", max_length=12), quota: int = Form(200), method: str = Form("bank", max_length=8), shot: UploadFile = File(...)):
     zh = req.cookies.get("lang") == "zh"
     def fail(text): return pay_page(f"<p style=color:#FF8A8A>{text}</p>", 400, zh=zh)
-    if not setting("paypal" if method == "paypal" else "payinfo"): return fail("결제는 준비 중이에요.")
+    if not setting({"paypal": "paypal", "usdt": "usdt"}.get(method, "payinfo")): return fail("결제는 준비 중이에요.")
+    if method == "usdt":
+        depositor = depositor.strip().lower()
+        if not re.fullmatch("[0-9a-f]{64}", depositor): return fail("거래 번호(TXID) 64자리를 적어 주세요.")
+        if q("SELECT 1 FROM payments WHERE depositor=? AND status<>'reject'", (COIN_TAG + depositor,)): return fail("이미 사용한 거래 번호예요.")
+    elif len(depositor) > 30: return fail("입금자 이름이 너무 길어요.")
     key = (req.headers.get("x-client-ip") or req.client.host, name)
     throttle(key)
     rows = q("SELECT * FROM users WHERE name=?", (name,))
@@ -687,7 +699,7 @@ def pay(req: Request, name: str = Form("", max_length=32), password: str = Form(
     if not (data.startswith(b"\x89PNG\r\n\x1a\n") or data.startswith(b"\xff\xd8\xff")): return fail("PNG나 JPG 화면 캡처만 올릴 수 있어요.")
     digest = hashlib.sha256(data).hexdigest()
     try:
-        q("INSERT INTO payments(name,depositor,at,hash,warn,months,addon,quota) VALUES(?,?,?,?,?,?,?,?)", (name, (PAYPAL_TAG if method == "paypal" else "") + depositor.strip(), int(time.time()), digest, suspicious(data), months, addon, quota))
+        q("INSERT INTO payments(name,depositor,at,hash,warn,months,addon,quota) VALUES(?,?,?,?,?,?,?,?)", (name, {"paypal": PAYPAL_TAG, "usdt": COIN_TAG}.get(method, "") + depositor.strip(), int(time.time()), digest, suspicious(data), months, addon, quota))
     except sqlite3.IntegrityError:
         return fail("이미 사용한 캡처예요.")
     os.makedirs(receipts(), mode=0o700, exist_ok=True)
@@ -749,20 +761,23 @@ def payment(req: Request, csrf: str = Form(...), pid: int = Form(...), action: s
     return dashboard(s, "<p>처리했습니다.</p>")
 
 @app.post("/admin/payinfo")
-def payinfo(req: Request, csrf: str = Form(...), payinfo: str = Form("", max_length=100), paypal: str = Form("", max_length=60)):
+def payinfo(req: Request, csrf: str = Form(...), payinfo: str = Form("", max_length=100), paypal: str = Form("", max_length=60), usdt: str = Form("", max_length=60)):
     s = checked(req, csrf)
     paypal = paypal.strip().rstrip("/").split("paypal.me/")[-1]
     if paypal and not re.fullmatch("[A-Za-z0-9]{1,30}", paypal): return dashboard(s, "<p>PayPal.Me 아이디는 영문·숫자만 적어 주세요.</p>")
+    usdt = usdt.strip()
+    if usdt and not re.fullmatch("T[1-9A-HJ-NP-Za-km-z]{33}", usdt): return dashboard(s, "<p>USDT(TRC20) 주소는 T로 시작하는 34자리예요.</p>")
     q("INSERT OR REPLACE INTO settings VALUES('paypal',?)", (paypal,))
+    q("INSERT OR REPLACE INTO settings VALUES('usdt',?)", (usdt,))
     q("INSERT OR REPLACE INTO settings VALUES('payinfo',?)", (payinfo.strip(),))
     return dashboard(s, "<p>받는 계좌 안내를 저장했습니다.</p>")
 
 def admin_payments(tok):
-    out = f"<h3>결제 확인</h3><form method=post action=/admin/payinfo>{tok}<input name=payinfo value='{html.escape(setting('payinfo'))}' placeholder='은행 · 계좌번호 · 예금주' maxlength=100> <input name=paypal value='{html.escape(setting('paypal'))}' placeholder='PayPal.Me 아이디 (해외 결제)' maxlength=60> <button>결제 안내 저장</button></form>"
+    out = f"<h3>결제 확인</h3><form method=post action=/admin/payinfo>{tok}<input name=payinfo value='{html.escape(setting('payinfo'))}' placeholder='은행 · 계좌번호 · 예금주' maxlength=100> <input name=paypal value='{html.escape(setting('paypal'))}' placeholder='PayPal.Me 아이디 (해외 결제)' maxlength=60> <input name=usdt value='{html.escape(setting('usdt'))}' placeholder='USDT(TRC20) 받는 주소' maxlength=60 size=36> <button>결제 안내 저장</button></form>"
     for p in q("SELECT * FROM payments WHERE status='pending' ORDER BY at"):
         warn = f"<br><b style=color:red>주의: {p['warn']}</b>" if p["warn"] else ""
         btn = "".join(f"<form method=post action=/admin/payment onsubmit=\"return confirm('{t}할까요?')\">{tok}<input type=hidden name=pid value={p['id']}><button name=action value={a}>{t}</button></form> " for a, t in [("approve", "승인"), ("reject", "거절")])
-        out += f"<div class=u><b>{html.escape(p['name'])}</b> · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'], p['quota'], p['extra'])[0]} {product(p['months'], p['addon'], p['quota'], p['extra'])[1]:,}원{f" · <b>PayPal ${usd_price(p['months'], p['addon'], p['quota'], p['extra'])} 확인</b>" if p['depositor'].startswith(PAYPAL_TAG) else ''}<br>{time.strftime('%Y-%m-%d %H:%M', time.gmtime(p['at'] + 32400))} · <a href=/admin/receipt/{p['id']} target=_blank>캡처 보기</a>{warn}<br><b>통장에서 입금을 확인한 뒤 승인하세요.</b><br>{btn}</div>"
+        out += f"<div class=u><b>{html.escape(p['name'])}</b> · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'], p['quota'], p['extra'])[0]} {product(p['months'], p['addon'], p['quota'], p['extra'])[1]:,}원{f" · <b>PayPal ${usd_price(p['months'], p['addon'], p['quota'], p['extra'])} 확인</b>" if p['depositor'].startswith(PAYPAL_TAG) else ''}{f" · <b>{usd_price(p['months'], p['addon'], p['quota'], p['extra'])} USDT 확인</b> (<a href=https://tronscan.org/#/transaction/{p['depositor'][len(COIN_TAG):]} target=_blank>거래 보기</a>)" if p['depositor'].startswith(COIN_TAG) else ''}<br>{time.strftime('%Y-%m-%d %H:%M', time.gmtime(p['at'] + 32400))} · <a href=/admin/receipt/{p['id']} target=_blank>캡처 보기</a>{warn}<br><b>통장에서 입금을 확인한 뒤 승인하세요.</b><br>{btn}</div>"
     for p in q("SELECT * FROM payments WHERE status='refund_req' ORDER BY at"):
         btn = "".join(f"<form method=post action=/admin/payment onsubmit=\"return confirm('{t}할까요?')\">{tok}<input type=hidden name=pid value={p['id']}><button name=action value={a}>{t}</button></form> " for a, t in [("refunded", "환불 완료"), ("deny", "환불 거절")])
         out += f"<div class=u><b>환불 신청</b> · {html.escape(p['name'])} · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'], p['quota'], p['extra'])[0]}<br>돌려줄 금액(오늘 기준) <b>{refund_amount(p):,}원</b>{f" (PayPal 약 ${usd_price(p['months'], p['addon'], p['quota'], p['extra']) * refund_amount(p) / product(p['months'], p['addon'], p['quota'], p['extra'])[1]:.2f})" if p['depositor'].startswith(PAYPAL_TAG) else ''}<br>연락처: {html.escape(p['contact'] or '')}<br>돈을 보낸 뒤 '환불 완료'를 누르세요.<br>{btn}</div>"
@@ -1273,7 +1288,7 @@ def get_page(notice="", status=200):
 <div class=phone aria-hidden=true>{MASCOT}<b>{L("Connected", "연결됨")}</b><small>🇯🇵 {L("Japan · Tokyo", "일본 · 도쿄")}</small><div class=sw></div></div></section>
 <section class=wrap id=why><h2>{L("Why Bluepine?", "왜 블루파인?")}</h2><div class=cards>{cards}</div>
 <div class=steps>{steps}</div></section>
-<section class="wrap" id=price><h2>{L("Choose a plan", "이용권 선택")}</h2><p class=lead>{L("Pay by Korean bank transfer, or PayPal from outside Korea. Time is added after we confirm it.", "계좌이체(해외는 PayPal)로 결제하면 확인 후 기간이 늘어나요.")}</p><div class=plans>{plans}</div><table style="width:100%;margin-top:18px;text-align:center;border-collapse:collapse"><tr><th>{L("Data / month", "월 데이터")}</th><th>{L("1 month", "1개월")}</th><th>{L("6 months", "6개월")}</th><th>{L("1 year", "1년")}</th></tr>{"".join(f"<tr><td style=padding:8px><b>{g}GB</b></td>" + "".join(f"<td>{L(f'${USD[g][m]}', f'{w:,}원', yuan(w + ZH_EXTRA))}</td>" for m, w in p.items()) + "</tr>" for g, p in PRICES.items())}</table></section>
+<section class="wrap" id=price><h2>{L("Choose a plan", "이용권 선택")}</h2><p class=lead>{L("Pay by Korean bank transfer, PayPal from outside Korea, or USDT. Time is added after we confirm it.", "계좌이체(해외는 PayPal), USDT 코인으로 결제하면 확인 후 기간이 늘어나요.")}</p><div class=plans>{plans}</div><table style="width:100%;margin-top:18px;text-align:center;border-collapse:collapse"><tr><th>{L("Data / month", "월 데이터")}</th><th>{L("1 month", "1개월")}</th><th>{L("6 months", "6개월")}</th><th>{L("1 year", "1년")}</th></tr>{"".join(f"<tr><td style=padding:8px><b>{g}GB</b></td>" + "".join(f"<td>{L(f'${USD[g][m]}', f'{w:,}원', yuan(w + ZH_EXTRA))}</td>" for m, w in p.items()) + "</tr>" for g, p in PRICES.items())}</table></section>
 <section class=wrap id=refund><h2>{L("Refunds", "환불 안내")}</h2><div class=refund><p><b>{L("Within 7 days of payment", "결제 후 7일 이내")}</b><span>{L("Full refund", "전액 환불")}</span></p><p><b>{L("After 7 days", "7일이 지나면")}</b><span>{L("Unused days refunded", "안 쓴 기간만큼 환불")}</span></p><p><b>{L("How", "신청 방법")}</b><span><a href=/login>{L("My account &gt; Payments", "내 계정 &gt; 결제 내역")}</a></span></p></div></section>
 <section class=band id=signup><div class="wrap split"><div><h2>{L("Try it free for 7 days", "7일 무료로 써 보세요")}</h2><p>{L("Make an ID, download the app, and log in. No payment info needed.", "아이디를 만들고 앱을 받아 로그인하면 끝이에요. 결제 정보는 필요 없어요.")}</p></div>
 <form method=post action=/signup><input name=name aria-label=ID placeholder="ID (3-20, A-Z 0-9)" pattern="[A-Za-z0-9_-]{{3,20}}" autocomplete=username required>
