@@ -49,7 +49,8 @@ TRC20 네트워크로만 보내 주세요. 다른 네트워크로 보내면 돌�
 구독 링크 전용 (Bluepine 앱은 쓸 수 없어요)=仅订阅链接（不能使用 Bluepine 应用）
 앱 없이 더 싸게: 구독 링크 전용=不用应用更便宜：仅订阅链接
 앱 포함 이용권 보기=查看含应用的套餐
-월 데이터 (GB, 10~1000)=每月流量（GB，10~1000）
+월 데이터 (GB, 10~1000, 1GB 단위)=每月流量（GB，10~1000，按 1GB 计）
+결제 금액=支付金额
 AmneziaWG 설정 파일=AmneziaWG 配置文件
 AmneziaWG 앱에서 파일로 가져오세요. 한 번에 한 기기에서만 연결돼요. 남에게 주지 마세요.=请在 AmneziaWG 应用中导入文件。同一时间只能一台设备连接，请勿外传。
 지금 이용권이 끝난 뒤에 종류를 바꿀 수 있어요.=当前套餐到期后才能更换类型。
@@ -671,7 +672,7 @@ LINK_BASE, LINK_PER_GB, LINK_MAX_GB, LINK_MAX_DEVICES = 2000, 20, 1000, 5
 LINK_FACTOR, LINK_DEVICE = {1: 1, 6: 4.5, 12: 7.5}, {1: 2000, 6: 11000, 12: 20000}
 
 def link_price(months, gb, devices):
-    return int((LINK_BASE + LINK_PER_GB * gb) * LINK_FACTOR[months] / 500 + 0.5) * 500 + LINK_DEVICE[months] * (devices - 1)
+    return int((LINK_BASE + LINK_PER_GB * gb) * LINK_FACTOR[months]) + LINK_DEVICE[months] * (devices - 1)
 
 def product(months, addon, quota=200, extra=0, link=0):
     name = PLANS[months][0]
@@ -698,22 +699,23 @@ def pay_page(notice="", status=200, who="", addon=0, zh=False, nobank=False, lin
         plans = "".join(f"<option value=link:{m} data-f={LINK_FACTOR[m]} data-d={LINK_DEVICE[m]}>{n}" for m, (n, _) in PLANS.items())
     kinds = "".join(f"<option value={i}{' selected' if i == addon else ''}>" + (f"기기 {i}대 추가" if i else "이용권 (기기 1대)") for i in range(MAX_ADDON + 1))
     bank = f"<p id=bank>받는 계좌<br><b>{html.escape(account)}</b></p>" if account else ""
-    methods = ("<option value=bank>계좌이체" if account else "") + ("<option value=usdt>코인 USDT (TRC20)" if coin else "")
-    cc = f"""<div id=cc hidden><p>USDT (TRC20) 받는 주소<br><b style=word-break:break-all>{coin}</b><br><b id=coinamt></b></p><small>TRC20 네트워크로만 보내 주세요. 다른 네트워크로 보내면 돌려받을 수 없어요. 아래에 거래 번호(TXID)를 적고 완료 화면을 올려 주세요.</small></div>""" if coin else ""
-    script = f"""<script>var m=document.getElementById("method"),pl=document.getElementById("plan");function pick(){{var c=m.value=="usdt",o=pl.options[pl.selectedIndex],u=o.dataset.usd;var g=document.getElementById("gb");if(g){{var gb=Math.min({LINK_MAX_GB},Math.max(10,+g.value||10)),w=Math.floor(({LINK_BASE}+{LINK_PER_GB}*gb)*o.dataset.f/500+0.5)*500+o.dataset.d*(document.getElementById("devices").value-1);u=Math.round((w/1400+{ZH_EXTRA_USD if zh else 0})*10)/10;document.getElementById("total").textContent={"'¥'+(w+" + str(extra) + ")/" + str(KRW_PER_CNY) if zh else "w.toLocaleString('en-US')+'원'"}}}var y=document.getElementById("bank");if(y)y.hidden=c;var z=document.getElementById("cc");if(z){{z.hidden=!c;document.getElementById("coinamt").textContent=u+" USDT"}}}}m.onchange=pl.onchange=pick;var a=document.getElementById("gb");if(a){{a.oninput=pick;document.getElementById("devices").onchange=pick}}pick()</script>"""
+    ways = ([("bank", "계좌이체")] if account else []) + ([("usdt", "코인 USDT (TRC20)")] if coin else [])
+    methods = "".join(f"<label class=way><input type=radio name=method value={v}{' checked' if not i else ''}> {t}</label>" for i, (v, t) in enumerate(ways))
+    cc = f"""<div id=cc><p>USDT (TRC20) 받는 주소<br><b style=word-break:break-all>{coin}</b><br></p><small>TRC20 네트워크로만 보내 주세요. 다른 네트워크로 보내면 돌려받을 수 없어요. 아래에 거래 번호(TXID)를 적고 완료 화면을 올려 주세요.</small></div>""" if coin else ""
+    script = f"""<script>var pl=document.getElementById("plan"),ways=document.querySelectorAll("input[name=method]");function pick(){{var c=document.querySelector("input[name=method]:checked").value=="usdt",o=pl.options[pl.selectedIndex],u=o.dataset.usd,w=+o.dataset.krw;var g=document.getElementById("gb");if(g){{var gb=Math.min({LINK_MAX_GB},Math.max(10,Math.floor(+g.value)||10));w=Math.floor(({LINK_BASE}+{LINK_PER_GB}*gb)*o.dataset.f)+o.dataset.d*(document.getElementById("devices").value-1);u=Math.round((w/1400+{ZH_EXTRA_USD if zh else 0})*10)/10;w+={extra}}}document.getElementById("total").textContent=c?u+" USDT":{"'¥'+w/" + str(KRW_PER_CNY) if zh else "w.toLocaleString('en-US')+'원'"}}}ways.forEach(function(r){{r.onchange=pick}});pl.onchange=pick;var a=document.getElementById("gb");if(a){{a.oninput=pick;document.getElementById("devices").onchange=pick}}pick()</script>"""
     switch = "<p><a href=/pay>앱 포함 이용권 보기</a></p>" if link else "<p><a href='/pay?link=1'>앱 없이 더 싸게: 구독 링크 전용</a></p>"
     if link:
-        pick = f"""<p>구독 링크 전용 (Bluepine 앱은 쓸 수 없어요)</p><select name=plan id=plan>{plans}</select><input name=gb id=gb type=number min=10 max={LINK_MAX_GB} step=10 value=100 required aria-label=GB><small>월 데이터 (GB, 10~{LINK_MAX_GB})</small><select name=devices id=devices>{"".join(f"<option value={i}>기기 {i}대" for i in range(1, LINK_MAX_DEVICES + 1))}</select><p><b id=total></b></p>"""
+        pick = f"""<p>구독 링크 전용 (Bluepine 앱은 쓸 수 없어요)</p><select name=plan id=plan>{plans}</select><input name=gb id=gb type=number min=10 max={LINK_MAX_GB} step=1 value=100 required aria-label=GB><small>월 데이터 (GB, 10~{LINK_MAX_GB}, 1GB 단위)</small><select name=devices id=devices>{"".join(f"<option value={i}>기기 {i}대" for i in range(1, LINK_MAX_DEVICES + 1))}</select>"""
     else:
         pick = f"""<select name=addon onchange="location='/pay?addon='+this.value">{kinds}</select><select name=plan id=plan>{plans}</select>"""
-    form = f"""{bank}{cc}{switch}<form method=post action=/pay enctype=multipart/form-data>{pick}<select name=method id=method>{methods}</select><input name=name placeholder="Bluepine ID" value="{html.escape(who)}" required maxlength=32>
+    form = f"""{bank}{cc}{switch}<form method=post action=/pay enctype=multipart/form-data>{pick}<p>결제 금액<br><b id=total style=font-size:28px></b></p>{methods}<input name=name placeholder="Bluepine ID" value="{html.escape(who)}" required maxlength=32>
 <input name=password type=password placeholder="비밀번호" required maxlength=128><input name=depositor placeholder="입금자 이름 (코인은 TXID)" required maxlength=64>
 <p>이체 완료 화면 캡처 (PNG/JPG, 5MB까지)</p><input name=shot type=file accept="image/png,image/jpeg" required><button>보내기</button></form>
 <small>관리자가 입금을 확인하면 이용 기간이 늘어나요. 캡처는 확인 후 삭제해요. 계좌번호는 가리고 올려도 돼요.</small>{script}""" if account or coin else "<p>결제는 준비 중이에요.</p>"
     return HTMLResponse(f"""<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Bluepine 이용권</title>
 <style>body{{background:#F5F8FF;color:#16213A;font:16px/1.7 system-ui,sans-serif;max-width:440px;margin:0 auto;padding:30px 20px;text-align:center;word-break:keep-all}}
 input,button,select{{box-sizing:border-box;width:100%;margin-top:10px;padding:13px;border-radius:13px;border:1px solid #DCE3F0;background:#fff;color:#16213A;font:inherit}}
-button{{background:#2F6BFF;color:#fff;border:0;font-weight:700}}a{{color:#2F6BFF}}small,p{{color:#6B7890}}p b{{color:#16213A;font-size:19px}}</style>
+button{{background:#2F6BFF;color:#fff;border:0;font-weight:700}}.way{{display:block;margin-top:10px;padding:13px;border-radius:13px;border:2px solid #DCE3F0;background:#fff;font-weight:700}}.way input{{width:auto;margin:0 6px 0 0}}.way:has(:checked){{border-color:#2F6BFF}}a{{color:#2F6BFF}}small,p{{color:#6B7890}}p b{{color:#16213A;font-size:19px}}</style>
 <h2>🌲 Bluepine 이용권</h2>{notice}{form}<p><a href=/me>내 계정</a> · <a href=/get>처음으로</a></p></html>""", status)
 
 def zh_account(name):
@@ -1382,7 +1384,7 @@ function set(l){{cur=l;document.body.classList.toggle("kr",l=="ko");document.bod
 var saved;try{{saved=localStorage.lang}}catch(e){{}}
 var m=location.search.match(/lang=(en|ko|zh)/);
 set(m?m[1]:order.indexOf(saved)>=0?saved:(navigator.language||"").indexOf("ko")==0?"ko":"zh");
-b.onclick=function(){{set(order[(order.indexOf(cur)+1)%3])}};
+b.onclick=function(){{set(order[(order.indexOf(cur)+1)%3]);}};
 </script></html>""", status)
 
 @app.on_event("startup")
