@@ -54,7 +54,10 @@ TRC20 네트워크로만 보내 주세요. 다른 네트워크로 보내면 돌�
 코인 주소 복사=复制钱包地址
 계좌번호 복사=复制账号
 AmneziaWG 설정 파일=AmneziaWG 配置文件
-AmneziaWG 앱에서 파일로 가져오세요. 한 번에 한 기기에서만 연결돼요. 남에게 주지 마세요.=请在 AmneziaWG 应用中导入文件。同一时间只能一台设备连接，请勿外传。
+기본=默认
+예비 1=备用1
+예비 2=备用2
+AmneziaWG 앱에서 파일로 가져오세요. 안 붙으면 예비 1, 예비 2 순서로 써 보세요. 한 번에 한 기기에서만 연결돼요. 남에게 주지 마세요.=请在 AmneziaWG 应用中导入文件。如无法连接，请依次尝试备用1、备用2。同一时间只能一台设备连接，请勿外传。
 지금 이용권이 끝난 뒤에 종류를 바꿀 수 있어요.=当前套餐到期后才能更换类型。
  보내기"= 付款"
 계좌이체=银行转账
@@ -555,15 +558,23 @@ def awg_confs(u):
         out.append((name, f"[Interface]\nPrivateKey = {info['privateKey']}\nAddress = {info['address']}\nDNS = 1.1.1.1\nMTU = 1280\n{params}\n[Peer]\nPublicKey = {a['serverKey']}\nAllowedIPs = 0.0.0.0/0\nEndpoint = {a['endpoint']}\nPersistentKeepalive = 25\n"))
     return out
 
+AWG_VARIANTS = (None, (1200, 8), (1120, 3))  # (MTU, Jc). 첫 번째는 서버가 준 값 그대로
+
 @app.get("/sub/{token}/awg/{i}")
-def sub_awg(token: str, i: int):
+def sub_awg(token: str, i: int, v: int = 0):
     rows = q("SELECT * FROM users WHERE sub=? AND linkonly=1", (token,))
     if not rows: raise HTTPException(404)
     u = rows[0]; usable(u)
     if u["blocked"]: raise HTTPException(403, "Link blocked. Reissue it on My account.")
     confs = awg_confs(u)
     if not 0 <= i < len(confs): raise HTTPException(404)
-    return PlainTextResponse(confs[i][1], headers={"Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="bluepine-{i + 1}.conf"'})
+    if not 0 <= v < len(AWG_VARIANTS): raise HTTPException(404)
+    text = confs[i][1]
+    if AWG_VARIANTS[v]:  # 안 붙는 망용. MTU와 Jc는 서버와 달라도 연결된다 (앱의 자동 조정과 같은 값)
+        mtu, jc = AWG_VARIANTS[v]
+        text = re.sub(r"(?m)^MTU = .*$", f"MTU = {mtu}", text)
+        text = re.sub(r"(?m)^Jc = .*$", f"Jc = {jc}", text)
+    return PlainTextResponse(text, headers={"Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="bluepine-{i + 1}{"-" + str(v + 1) if v else ""}.conf"'})
 
 class Login(BaseModel):
     username: str = Field(max_length=32)
@@ -1060,8 +1071,9 @@ def sub_card(u, tok):
     warn = "<p class=err>여러 곳에서 동시에 써서 링크가 차단됐어요. 재발급해 주세요.</p>" if u["blocked"] else ""
     awg = ""
     if u["linkonly"] and not u["blocked"]:
-        files = " · ".join(f"<a href='{SUB_URL}/sub/{u['sub']}/awg/{i}'>{html.escape(n)}</a>" for i, (n, _) in enumerate(awg_confs(u)))
-        if files: awg = f"<p><b>AmneziaWG 설정 파일</b><br>{files}<br><small>AmneziaWG 앱에서 파일로 가져오세요. 한 번에 한 기기에서만 연결돼요. 남에게 주지 마세요.</small></p>"
+        url = f"{SUB_URL}/sub/{u['sub']}/awg"
+        files = "<br>".join(f"{html.escape(n)}: <a href='{url}/{i}'>기본</a> · <a href='{url}/{i}?v=1'>예비 1</a> · <a href='{url}/{i}?v=2'>예비 2</a>" for i, (n, _) in enumerate(awg_confs(u)))
+        if files: awg = f"<p><b>AmneziaWG 설정 파일</b><br>{files}<br><small>AmneziaWG 앱에서 파일로 가져오세요. 안 붙으면 예비 1, 예비 2 순서로 써 보세요. 한 번에 한 기기에서만 연결돼요. 남에게 주지 마세요.</small></p>"
     return f"{warn}<input readonly value='{SUB_URL}/sub/{u['sub']}' onclick=this.select()>{note}{awg}{button('재발급')}"
 
 def me_page(s, notice=""):
