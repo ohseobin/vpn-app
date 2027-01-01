@@ -1304,7 +1304,7 @@ var b=document.getElementById("lang"),order=["en","ko","zh"],cur;
 function set(l){{cur=l;document.body.classList.toggle("kr",l=="ko");document.body.classList.toggle("cn",l=="zh");b.textContent={{en:"한국어",ko:"中文",zh:"English"}}[l];document.documentElement.lang=l=="zh"?"zh-CN":l;document.getElementById("signlang").value=l;document.cookie="lang="+l+";path=/;max-age=31536000;samesite=lax";try{{localStorage.lang=l}}catch(e){{}}}}
 var saved;try{{saved=localStorage.lang}}catch(e){{}}
 var m=location.search.match(/lang=(en|ko|zh)/);
-set(m?m[1]:order.indexOf(saved)>=0?saved:(navigator.language||"").indexOf("zh")==0?"zh":"ko");
+set(m?m[1]:order.indexOf(saved)>=0?saved:(navigator.language||"").indexOf("ko")==0?"ko":"zh");
 b.onclick=function(){{set(order[(order.indexOf(cur)+1)%3])}};
 </script></html>""", status)
 
