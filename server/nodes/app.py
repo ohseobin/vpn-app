@@ -51,6 +51,8 @@ TRC20 네트워크로만 보내 주세요. 다른 네트워크로 보내면 돌�
 앱 포함 이용권 보기=查看含应用的套餐
 월 데이터 (GB, 10~1000, 1GB 단위)=每月流量（GB，10~1000，按 1GB 计）
 결제 금액=支付金额
+코인 주소 복사=复制钱包地址
+계좌번호 복사=复制账号
 AmneziaWG 설정 파일=AmneziaWG 配置文件
 AmneziaWG 앱에서 파일로 가져오세요. 한 번에 한 기기에서만 연결돼요. 남에게 주지 마세요.=请在 AmneziaWG 应用中导入文件。同一时间只能一台设备连接，请勿外传。
 지금 이용권이 끝난 뒤에 종류를 바꿀 수 있어요.=当前套餐到期后才能更换类型。
@@ -698,10 +700,12 @@ def pay_page(notice="", status=200, who="", addon=0, zh=False, nobank=False, lin
     if link:
         plans = "".join(f"<option value=link:{m} data-f={LINK_FACTOR[m]} data-d={LINK_DEVICE[m]}>{n}" for m, (n, _) in PLANS.items())
     kinds = "".join(f"<option value={i}{' selected' if i == addon else ''}>" + (f"기기 {i}대 추가" if i else "이용권 (기기 1대)") for i in range(MAX_ADDON + 1))
-    bank = f"<p id=bank>받는 계좌<br><b>{html.escape(account)}</b></p>" if account else ""
+    number = max(re.findall(r"[0-9][0-9-]{6,}", account), key=len, default="")
+    copy = lambda value, label: f"<button type=button data-copy='{html.escape(value)}' onclick=\"var t=this;navigator.clipboard.writeText(t.dataset.copy).then(function(){{t.textContent='✓'}})\">{label}</button>"
+    bank = f"<p id=bank>받는 계좌<br><b>{html.escape(account)}</b>{copy(number, '계좌번호 복사') if number else ''}</p>" if account else ""
     ways = ([("bank", "계좌이체")] if account else []) + ([("usdt", "코인 USDT (TRC20)")] if coin else [])
     methods = "".join(f"<label class=way><input type=radio name=method value={v}{' checked' if not i else ''}> {t}</label>" for i, (v, t) in enumerate(ways))
-    cc = f"""<div id=cc><p>USDT (TRC20) 받는 주소<br><b style=word-break:break-all>{coin}</b><br></p><small>TRC20 네트워크로만 보내 주세요. 다른 네트워크로 보내면 돌려받을 수 없어요. 아래에 거래 번호(TXID)를 적고 완료 화면을 올려 주세요.</small></div>""" if coin else ""
+    cc = f"""<div id=cc><p>USDT (TRC20) 받는 주소<br><b style=word-break:break-all>{coin}</b>{copy(coin, "코인 주소 복사")}</p><small>TRC20 네트워크로만 보내 주세요. 다른 네트워크로 보내면 돌려받을 수 없어요. 아래에 거래 번호(TXID)를 적고 완료 화면을 올려 주세요.</small></div>""" if coin else ""
     script = f"""<script>var pl=document.getElementById("plan"),ways=document.querySelectorAll("input[name=method]");function pick(){{var c=document.querySelector("input[name=method]:checked").value=="usdt",o=pl.options[pl.selectedIndex],u=o.dataset.usd,w=+o.dataset.krw;var g=document.getElementById("gb");if(g){{var gb=Math.min({LINK_MAX_GB},Math.max(10,Math.floor(+g.value)||10));w=Math.floor(({LINK_BASE}+{LINK_PER_GB}*gb)*o.dataset.f)+o.dataset.d*(document.getElementById("devices").value-1);u=Math.round((w/1400+{ZH_EXTRA_USD if zh else 0})*10)/10;w+={extra}}}document.getElementById("total").textContent=c?u+" USDT":{"'¥'+w/" + str(KRW_PER_CNY) if zh else "w.toLocaleString('en-US')+'원'"}}}ways.forEach(function(r){{r.onchange=pick}});pl.onchange=pick;var a=document.getElementById("gb");if(a){{a.oninput=pick;document.getElementById("devices").onchange=pick}}pick()</script>"""
     switch = "<p><a href=/pay>앱 포함 이용권 보기</a></p>" if link else "<p><a href='/pay?link=1'>앱 없이 더 싸게: 구독 링크 전용</a></p>"
     if link:
