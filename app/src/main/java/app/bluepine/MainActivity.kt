@@ -41,7 +41,7 @@ private const val GREEN = "#2FB891"
 class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var busy = false
-    private val lang get() = Api.prefs(this).getString("lang", null) ?: if (Locale.getDefault().language == "zh") "zh" else "en"
+    private val lang get() = Api.prefs(this).getString("lang", null) ?: if (Locale.getDefault().language == "ko") "ko" else "zh"
     private val korean get() = lang == "ko"
     private fun tr(en: String, ko: String) = when (lang) { "ko" -> ko; "zh" -> ZH[en] ?: en; else -> en }
     private fun serverText(m: String?) = if (!korean) (if (m == "다시 로그인하세요.") tr("Please log in again.", "") else tr(m ?: "", "")) else mapOf(
