@@ -67,6 +67,8 @@ def apply_xray(users, subs=(), before_restart=lambda: None):
             elif ib["tag"] == "xhttp": c = {"id": u["uuid"]}
             else: c = {"id": u["uuid"], "flow": "xtls-rprx-vision"}
             new.append({**c, "email": "u:" + u["name"]})
+        if ib["protocol"] == "hysteria":
+            new += [{"auth": s["uuid"], "email": "s:" + s["name"]} for s in subs]
         if ib["protocol"] == "vless":
             flow = {} if ib["tag"] == "xhttp" else {"flow": "xtls-rprx-vision"}
             new += [{"id": s["uuid"], **flow, "email": "s:" + s["name"]} for s in subs]

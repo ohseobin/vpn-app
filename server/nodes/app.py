@@ -46,6 +46,13 @@ TRC20 네트워크로만 보내 주세요. 다른 네트워크로 보내면 돌�
 거래 번호(TXID) 64자리를 적어 주세요.=请填写64位交易哈希（TXID）。
 이미 사용한 거래 번호예요.=该交易哈希已使用过。
 입금자 이름 (코인은 TXID)=汇款人姓名（加密货币填 TXID）
+구독 링크 전용 (Bluepine 앱은 쓸 수 없어요)=仅订阅链接（不能使用 Bluepine 应用）
+앱 없이 더 싸게: 구독 링크 전용=不用应用更便宜：仅订阅链接
+앱 포함 이용권 보기=查看含应用的套餐
+월 데이터 (GB, 10~1000)=每月流量（GB，10~1000）
+AmneziaWG 설정 파일=AmneziaWG 配置文件
+AmneziaWG 앱에서 파일로 가져오세요. 한 번에 한 기기에서만 연결돼요. 남에게 주지 마세요.=请在 AmneziaWG 应用中导入文件。同一时间只能一台设备连接，请勿外传。
+지금 이용권이 끝난 뒤에 종류를 바꿀 수 있어요.=当前套餐到期后才能更换类型。
  보내기"= 付款"
 계좌이체=银行转账
 대</h2>=台</h2>
@@ -194,9 +201,10 @@ def init():
     if "quota" not in [c["name"] for c in q("PRAGMA table_info(payments)")]:
         q("ALTER TABLE payments ADD COLUMN quota INT DEFAULT 200")
     have = [c["name"] for c in q("PRAGMA table_info(users)")]
-    for col, kind in (("used", "INT DEFAULT 0"), ("period", "INT"), ("sub", "TEXT"), ("sub_uuid", "TEXT"), ("blocked", "INT DEFAULT 0"), ("strikes", "INT DEFAULT 0"), ("quota_set", "INT"), ("zh", "INT DEFAULT 0")):
+    for col, kind in (("used", "INT DEFAULT 0"), ("period", "INT"), ("sub", "TEXT"), ("sub_uuid", "TEXT"), ("blocked", "INT DEFAULT 0"), ("strikes", "INT DEFAULT 0"), ("quota_set", "INT"), ("zh", "INT DEFAULT 0"), ("linkonly", "INT DEFAULT 0")):
         if col not in have: q(f"ALTER TABLE users ADD COLUMN {col} {kind}")
     q("CREATE TABLE IF NOT EXISTS quotas(name TEXT, start INT, end INT, gb INT, pid INT)")
+    if "link" not in [r["name"] for r in q("PRAGMA table_info(payments)")]: q("ALTER TABLE payments ADD COLUMN link INT DEFAULT 0")
 
 # ---------- 월 데이터 한도 ----------
 GB = 1_000_000_000
@@ -258,8 +266,11 @@ def awg_keys(user_uuid):
 def awg_ip(rowid):
     return f"10.66.{rowid // 250 + 1}.{rowid % 250 + 2}"
 
+def has_peer(u):
+    return bool(u["device"] or (u["linkonly"] and u["sub"] and not u["blocked"]))
+
 def sync_peers(cmd, iface, ip_of):
-    rows = [u for u in allowed() if u["device"]]
+    rows = [u for u in allowed() if has_peer(u)]
     want = {awg_keys(r["uuid"])[1]: ip_of(r["id"]) + "/32" for r in rows}
     out = subprocess.run([cmd, "show", iface, "allowed-ips"], check=True, capture_output=True, text=True).stdout
     have = dict(l.split("\t", 1) for l in out.splitlines() if "\t" in l)
@@ -378,7 +389,8 @@ def detect_sharing():
     now = time.time()
     for name in list(link_ips):
         seen = link_ips[name] = {k: t for k, t in link_ips[name].items() if now - t < SEEN_SECONDS}
-        if len(seen) < SHARE_IPS:
+        owner = q("SELECT * FROM users WHERE name=?", (name,))
+        if len(seen) < (device_limit(owner[0]) + SHARE_IPS - 1 if owner else SHARE_IPS):
             link_since.pop(name, None)
             if not seen: del link_ips[name]
         elif now - link_since.setdefault(name, now) >= SHARE_SECONDS:
@@ -415,6 +427,8 @@ def sync_xray():
                 else:
                     auth = {"id": r["uuid"], "flow": "xtls-rprx-vision"}
                 new.append({**auth, "email": "u:" + r["name"]})
+            if proto == "hysteria":
+                new += [{"auth": u["sub_uuid"], "email": "s:" + u["name"]} for u in users if u["sub_uuid"] and not u["blocked"]]
             if proto == "vless" and ib.get("tag") != "cdn":  # 구독 링크 (외부 앱)
                 flow = {} if ib.get("streamSettings", {}).get("network") == "xhttp" else {"flow": "xtls-rprx-vision"}
                 new += [{"id": u["sub_uuid"], **flow, "email": "s:" + u["name"]} for u in users if u["sub_uuid"] and not u["blocked"]]
@@ -480,7 +494,7 @@ def node_users(req: Request):
     if not any(hmac.compare_digest(t, n.get("tokenHash", "")) for n in nodes()):
         raise HTTPException(401)
     users = allowed()
-    rows = [u for u in users if u["device"]]
+    rows = [u for u in users if has_peer(u)]
     awg = bool(os.environ.get("AWG_SECRET"))
     subs = [{"name": u["name"], "uuid": u["sub_uuid"]} for u in users if u["sub_uuid"] and not u["blocked"]]
     return {"subs": subs, "users": [{"name": r["name"], "uuid": r["uuid"], **({"awgKey": awg_keys(r["uuid"])[1], "awgIp": awg_ip(r["id"]), "wgIp": wg_ip(r["id"])} if awg else {})} for r in rows]}
@@ -502,6 +516,11 @@ SUB_URL = os.environ.get("SUB_URL", "https://bluepine-note.duckdns.org:8443")
 
 def vless_links(user_uuid):
     out = []
+    for s in [server_info()] + nodes():  # 속도 우선(Hysteria2)을 맨 위에 둔다
+        h = s.get("hysteria")
+        if h:
+            pin = f"&pinSHA256={h['pin']}" if h.get("pin") else ""
+            out.append(f"hysteria2://{user_uuid}@{s['address']}:{h['port']}/?sni={h['sni']}{pin}#" + urllib.parse.quote(f"Bluepine {s['name']} 속도 우선"))
     for s in [server_info()] + nodes():
         common = f"encryption=none&security=reality&sni={s['sni']}&fp=chrome&pbk={s['publicKey']}&sid={s['shortId']}"
         label = urllib.parse.quote("Bluepine " + s["name"])
@@ -522,6 +541,27 @@ def subscription(token: str):
         "subscription-userinfo": f"upload=0; download={u['used'] or 0}; total={quota_gb(u) * GB}; expire={u['expires']}"})
 
 # ---------- 앱 API ----------
+def awg_confs(u):
+    """(서버 이름, AmneziaWG 설정 파일) 목록. 링크 전용 계정만 쓴다."""
+    info = awg_info(u["name"])
+    if not info: return []
+    servers = [(server_info()["name"], info)] + [(n["name"], n["awg"]) for n in nodes() if "awg" in n]
+    out = []
+    for name, a in servers:
+        params = "".join(f"{k} = {v}\n" for k, v in a["params"].items())
+        out.append((name, f"[Interface]\nPrivateKey = {info['privateKey']}\nAddress = {info['address']}\nDNS = 1.1.1.1\nMTU = 1280\n{params}\n[Peer]\nPublicKey = {a['serverKey']}\nAllowedIPs = 0.0.0.0/0\nEndpoint = {a['endpoint']}\nPersistentKeepalive = 25\n"))
+    return out
+
+@app.get("/sub/{token}/awg/{i}")
+def sub_awg(token: str, i: int):
+    rows = q("SELECT * FROM users WHERE sub=? AND linkonly=1", (token,))
+    if not rows: raise HTTPException(404)
+    u = rows[0]; usable(u)
+    if u["blocked"]: raise HTTPException(403, "Link blocked. Reissue it on My account.")
+    confs = awg_confs(u)
+    if not 0 <= i < len(confs): raise HTTPException(404)
+    return PlainTextResponse(confs[i][1], headers={"Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="bluepine-{i + 1}.conf"'})
+
 class Login(BaseModel):
     username: str = Field(max_length=32)
     password: str = Field(max_length=128)
@@ -545,6 +585,7 @@ def login(b: Login, req: Request):
         fails[key].append(time.time())
         raise HTTPException(401, "Wrong ID or password.")
     u = rows[0]; usable(u)
+    if u["linkonly"]: raise HTTPException(403, "Link-only plan. Use your subscription link.")
     dev = sha(b.device_id)
     if u["trial"]:
         used = q("SELECT name FROM trials WHERE device=?", (dev,))
@@ -604,7 +645,8 @@ ZH_EXTRA, ZH_EXTRA_USD, KRW_PER_CNY = 1000, 0.7, 200
 
 def yuan(won): return f"¥{won / KRW_PER_CNY:g}"
 
-def usd_price(months, addon, quota, extra=0):
+def usd_price(months, addon, quota, extra=0, link=0):
+    if link: return round(link_price(months, quota, link) / 1400 + (ZH_EXTRA_USD if extra else 0), 1)
     usd = ADDON_USD[months] * addon if addon else USD[quota][months]
     return round(usd + ZH_EXTRA_USD, 2) if extra else usd
 MAX_IMAGE = 5_000_000
@@ -624,18 +666,26 @@ def suspicious(data):
     if any(m.lower() in low for m in EDIT_MARKS): out.append("편집 프로그램 흔적")
     return ", ".join(out)
 
-def product(months, addon, quota=200, extra=0):
+# 구독 링크 전용: 앱이 없는 대신 싸고, 용량(10~1000GB)과 기기 수(1~5)를 고른다
+LINK_BASE, LINK_PER_GB, LINK_MAX_GB, LINK_MAX_DEVICES = 2000, 20, 1000, 5
+LINK_FACTOR, LINK_DEVICE = {1: 1, 6: 4.5, 12: 7.5}, {1: 2000, 6: 11000, 12: 20000}
+
+def link_price(months, gb, devices):
+    return int((LINK_BASE + LINK_PER_GB * gb) * LINK_FACTOR[months] / 500 + 0.5) * 500 + LINK_DEVICE[months] * (devices - 1)
+
+def product(months, addon, quota=200, extra=0, link=0):
     name = PLANS[months][0]
+    if link: return f"구독 링크 전용 {name} (월 {quota}GB · 기기 {link}대)", link_price(months, quota, link) + extra
     return (f"기기 {addon}대 추가 {name}", ADDON[months] * addon + extra) if addon else (f"{name} 이용권 (월 {quota}GB)", PRICES[quota][months] + extra)
 
 def refund_amount(p):
     """결제 후 7일 이내는 전액, 그 뒤에는 안 쓴 날만큼."""
-    won, days, now = product(p["months"], p["addon"], p["quota"], p["extra"])[1], PLANS[p["months"]][1], int(time.time())
+    won, days, now = product(p["months"], p["addon"], p["quota"], p["extra"], p["link"])[1], PLANS[p["months"]][1], int(time.time())
     if now - p["at"] <= 7 * 86400: return won
     used = min(days, max(0, -(-(now - (p["start"] or p["at"])) // 86400)))
     return won * (days - used) // days
 
-def pay_page(notice="", status=200, who="", addon=0, zh=False, nobank=False):
+def pay_page(notice="", status=200, who="", addon=0, zh=False, nobank=False, link=False):
     extra = ZH_EXTRA if zh else 0
     def price(won): return yuan(won + extra) if zh else f"{won:,}원"
     account, coin = setting("payinfo"), setting("usdt")
@@ -644,12 +694,19 @@ def pay_page(notice="", status=200, who="", addon=0, zh=False, nobank=False):
         plans = "".join(f"<option value=200:{m} data-krw={ADDON[m] * addon + extra} data-usd={usd_price(m, addon, 200, extra)}>{n} " + (f"({price(ADDON[m] * addon)})" if zh else f"(1대당 {ADDON[m]:,}원)") for m, (n, _) in PLANS.items())
     else:
         plans = "".join(f"<option value={g}:{m} data-krw={won + extra} data-usd={usd_price(m, 0, g, extra)}{' selected' if (g, m) == (200, 1) else ''}>월 {g}GB · {PLANS[m][0]} {price(won)}" for g, p in PRICES.items() for m, won in p.items())
+    if link:
+        plans = "".join(f"<option value=link:{m} data-f={LINK_FACTOR[m]} data-d={LINK_DEVICE[m]}>{n}" for m, (n, _) in PLANS.items())
     kinds = "".join(f"<option value={i}{' selected' if i == addon else ''}>" + (f"기기 {i}대 추가" if i else "이용권 (기기 1대)") for i in range(MAX_ADDON + 1))
     bank = f"<p id=bank>받는 계좌<br><b>{html.escape(account)}</b></p>" if account else ""
     methods = ("<option value=bank>계좌이체" if account else "") + ("<option value=usdt>코인 USDT (TRC20)" if coin else "")
     cc = f"""<div id=cc hidden><p>USDT (TRC20) 받는 주소<br><b style=word-break:break-all>{coin}</b><br><b id=coinamt></b></p><small>TRC20 네트워크로만 보내 주세요. 다른 네트워크로 보내면 돌려받을 수 없어요. 아래에 거래 번호(TXID)를 적고 완료 화면을 올려 주세요.</small></div>""" if coin else ""
-    script = f"""<script>var m=document.getElementById("method"),pl=document.getElementById("plan");function pick(){{var c=m.value=="usdt",u=pl.options[pl.selectedIndex].dataset.usd;var y=document.getElementById("bank");if(y)y.hidden=c;var z=document.getElementById("cc");if(z){{z.hidden=!c;document.getElementById("coinamt").textContent=u+" USDT"}}}}m.onchange=pl.onchange=pick;pick()</script>"""
-    form = f"""{bank}{cc}<form method=post action=/pay enctype=multipart/form-data><select name=addon onchange="location='/pay?addon='+this.value">{kinds}</select><select name=plan id=plan>{plans}</select><select name=method id=method>{methods}</select><input name=name placeholder="Bluepine ID" value="{html.escape(who)}" required maxlength=32>
+    script = f"""<script>var m=document.getElementById("method"),pl=document.getElementById("plan");function pick(){{var c=m.value=="usdt",o=pl.options[pl.selectedIndex],u=o.dataset.usd;var g=document.getElementById("gb");if(g){{var gb=Math.min({LINK_MAX_GB},Math.max(10,+g.value||10)),w=Math.floor(({LINK_BASE}+{LINK_PER_GB}*gb)*o.dataset.f/500+0.5)*500+o.dataset.d*(document.getElementById("devices").value-1);u=Math.round((w/1400+{ZH_EXTRA_USD if zh else 0})*10)/10;document.getElementById("total").textContent={"'¥'+(w+" + str(extra) + ")/" + str(KRW_PER_CNY) if zh else "w.toLocaleString('en-US')+'원'"}}}var y=document.getElementById("bank");if(y)y.hidden=c;var z=document.getElementById("cc");if(z){{z.hidden=!c;document.getElementById("coinamt").textContent=u+" USDT"}}}}m.onchange=pl.onchange=pick;var a=document.getElementById("gb");if(a){{a.oninput=pick;document.getElementById("devices").onchange=pick}}pick()</script>"""
+    switch = "<p><a href=/pay>앱 포함 이용권 보기</a></p>" if link else "<p><a href='/pay?link=1'>앱 없이 더 싸게: 구독 링크 전용</a></p>"
+    if link:
+        pick = f"""<p>구독 링크 전용 (Bluepine 앱은 쓸 수 없어요)</p><select name=plan id=plan>{plans}</select><input name=gb id=gb type=number min=10 max={LINK_MAX_GB} step=10 value=100 required aria-label=GB><small>월 데이터 (GB, 10~{LINK_MAX_GB})</small><select name=devices id=devices>{"".join(f"<option value={i}>기기 {i}대" for i in range(1, LINK_MAX_DEVICES + 1))}</select><p><b id=total></b></p>"""
+    else:
+        pick = f"""<select name=addon onchange="location='/pay?addon='+this.value">{kinds}</select><select name=plan id=plan>{plans}</select>"""
+    form = f"""{bank}{cc}{switch}<form method=post action=/pay enctype=multipart/form-data>{pick}<select name=method id=method>{methods}</select><input name=name placeholder="Bluepine ID" value="{html.escape(who)}" required maxlength=32>
 <input name=password type=password placeholder="비밀번호" required maxlength=128><input name=depositor placeholder="입금자 이름 (코인은 TXID)" required maxlength=64>
 <p>이체 완료 화면 캡처 (PNG/JPG, 5MB까지)</p><input name=shot type=file accept="image/png,image/jpeg" required><button>보내기</button></form>
 <small>관리자가 입금을 확인하면 이용 기간이 늘어나요. 캡처는 확인 후 삭제해요. 계좌번호는 가리고 올려도 돼요.</small>{script}""" if account or coin else "<p>결제는 준비 중이에요.</p>"
@@ -663,15 +720,16 @@ def zh_account(name):
     return bool(q("SELECT 1 FROM users WHERE name=? AND zh=1", (name,)))
 
 @app.get("/pay")
-def pay_get(req: Request, addon: int = 0):
+def pay_get(req: Request, addon: int = 0, link: int = 0):
     s = web_session(req)
     who = s["name"] if s else ""
-    return pay_page(who=who, addon=max(0, min(addon, MAX_ADDON)), zh=req.cookies.get("lang") == "zh", nobank=zh_account(who))
+    return pay_page(who=who, addon=max(0, min(addon, MAX_ADDON)), zh=req.cookies.get("lang") == "zh", nobank=zh_account(who), link=bool(link))
 
 @app.post("/pay")
-def pay(req: Request, name: str = Form("", max_length=32), password: str = Form("", max_length=128), depositor: str = Form("", max_length=64), months: int = Form(1), addon: int = Form(0), plan: str = Form("", max_length=12), quota: int = Form(200), method: str = Form("bank", max_length=8), shot: UploadFile = File(...)):
+def pay(req: Request, name: str = Form("", max_length=32), password: str = Form("", max_length=128), depositor: str = Form("", max_length=64), months: int = Form(1), addon: int = Form(0), plan: str = Form("", max_length=12), quota: int = Form(200), method: str = Form("bank", max_length=8), gb: int = Form(100), devices: int = Form(1), shot: UploadFile = File(...)):
     zh = req.cookies.get("lang") == "zh"
-    def fail(text): return pay_page(f"<p style=color:#FF8A8A>{text}</p>", 400, zh=zh, nobank=zh_account(name))
+    link = plan.startswith("link:")
+    def fail(text): return pay_page(f"<p style=color:#FF8A8A>{text}</p>", 400, zh=zh, nobank=zh_account(name), link=link)
     if method not in ("bank", "usdt") or (method == "bank" and (zh or zh_account(name))) or not setting("usdt" if method == "usdt" else "payinfo"): return fail("결제는 준비 중이에요.")
     if method == "usdt":
         depositor = depositor.strip().lower()
@@ -687,10 +745,18 @@ def pay(req: Request, name: str = Form("", max_length=32), password: str = Form(
     except Exception:
         fails.setdefault(key, []).append(time.time())
         return fail("아이디 또는 비밀번호가 틀렸어요.")
-    if plan:
+    if link:
+        try: months = int(plan[5:])
+        except ValueError: return fail("이용권을 골라 주세요.")
+        quota, addon = gb, 0
+        if months not in PLANS or not 10 <= gb <= LINK_MAX_GB or not 1 <= devices <= LINK_MAX_DEVICES: return fail("이용권을 골라 주세요.")
+    elif plan:
         try: quota, months = map(int, plan.split(":"))
         except ValueError: return fail("이용권을 골라 주세요.")
-    if months not in PLANS or quota not in PRICES or not 0 <= addon <= MAX_ADDON: return fail("이용권을 골라 주세요.")
+    if months not in PLANS or (not link and quota not in PRICES) or not 0 <= addon <= MAX_ADDON: return fail("이용권을 골라 주세요.")
+    paid = not rows[0]["trial"] and rows[0]["expires"] > time.time()
+    if paid and bool(rows[0]["linkonly"]) != link: return fail("지금 이용권이 끝난 뒤에 종류를 바꿀 수 있어요.")
+    if addon and rows[0]["linkonly"]: return fail("구독 링크 전용은 결제할 때 기기 수를 골라요.")
     if addon and (rows[0]["trial"] or rows[0]["expires"] <= time.time()): return fail("기기 추가는 유료 이용권을 쓰는 중에만 살 수 있어요.")
     if not depositor.strip(): return fail("입금자 이름을 적어 주세요.")
     if q("SELECT 1 FROM payments WHERE name=? AND status='pending'", (name,)): return fail("이미 확인을 기다리는 결제가 있어요.")
@@ -700,13 +766,13 @@ def pay(req: Request, name: str = Form("", max_length=32), password: str = Form(
     if not (data.startswith(b"\x89PNG\r\n\x1a\n") or data.startswith(b"\xff\xd8\xff")): return fail("PNG나 JPG 화면 캡처만 올릴 수 있어요.")
     digest = hashlib.sha256(data).hexdigest()
     try:
-        q("INSERT INTO payments(name,depositor,at,hash,warn,months,addon,quota) VALUES(?,?,?,?,?,?,?,?)", (name, (COIN_TAG if method == "usdt" else "") + depositor.strip(), int(time.time()), digest, suspicious(data), months, addon, quota))
+        q("INSERT INTO payments(name,depositor,at,hash,warn,months,addon,quota,link) VALUES(?,?,?,?,?,?,?,?,?)", (name, (COIN_TAG if method == "usdt" else "") + depositor.strip(), int(time.time()), digest, suspicious(data), months, addon, quota, devices if link else 0))
     except sqlite3.IntegrityError:
         return fail("이미 사용한 캡처예요.")
     os.makedirs(receipts(), mode=0o700, exist_ok=True)
     with open(os.path.join(receipts(), digest), "wb") as f: f.write(data)
     if zh: q("UPDATE payments SET extra=? WHERE hash=?", (ZH_EXTRA, digest))
-    return pay_page("<p style=color:#5CE0A0>접수했어요! 입금을 확인한 뒤 기간을 늘려 드려요.</p>", zh=zh, nobank=zh_account(name))
+    return pay_page("<p style=color:#5CE0A0>접수했어요! 입금을 확인한 뒤 기간을 늘려 드려요.</p>", zh=zh, nobank=zh_account(name), link=link)
 
 @app.get("/admin/receipt/{pid}")
 def receipt(pid: int, req: Request):
@@ -754,6 +820,11 @@ def payment(req: Request, csrf: str = Form(...), pid: int = Form(...), action: s
             if fresh: q("UPDATE users SET used=0, period=? WHERE name=?", (now, p["name"]))
             q("INSERT INTO quotas VALUES(?,?,?,?,?)", (p["name"], begin, begin + days, p["quota"], pid))
             q("UPDATE users SET expires=max(expires,?)+?, trial=0 WHERE name=?", (int(time.time()), PLANS[p["months"]][1] * 86400, p["name"]))
+            if p["link"]:  # 앱 로그인은 지우고 산 기기 수를 적용한다
+                q("UPDATE users SET linkonly=1, max_devices=?, device=NULL, token=NULL, uuid=? WHERE name=?", (p["link"], str(uuid.uuid4()), p["name"]))
+                q("DELETE FROM devices WHERE name=?", (p["name"],))
+            elif u["linkonly"]:
+                q("UPDATE users SET linkonly=0, max_devices=1 WHERE name=?", (p["name"],))
     q("UPDATE payments SET status=? WHERE id=?", (action, pid))
     q("INSERT INTO audit VALUES(?,?,?)", (int(time.time()), "payment-" + action, p["name"]))
     try: os.remove(os.path.join(receipts(), p["hash"]))
@@ -775,10 +846,10 @@ def admin_payments(tok):
     for p in q("SELECT * FROM payments WHERE status='pending' ORDER BY at"):
         warn = f"<br><b style=color:red>주의: {p['warn']}</b>" if p["warn"] else ""
         btn = "".join(f"<form method=post action=/admin/payment onsubmit=\"return confirm('{t}할까요?')\">{tok}<input type=hidden name=pid value={p['id']}><button name=action value={a}>{t}</button></form> " for a, t in [("approve", "승인"), ("reject", "거절")])
-        out += f"<div class=u><b>{html.escape(p['name'])}</b> · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'], p['quota'], p['extra'])[0]} {product(p['months'], p['addon'], p['quota'], p['extra'])[1]:,}원{f" · <b>{usd_price(p['months'], p['addon'], p['quota'], p['extra'])} USDT 확인</b> (<a href=https://tronscan.org/#/transaction/{p['depositor'][len(COIN_TAG):]} target=_blank>거래 보기</a>)" if p['depositor'].startswith(COIN_TAG) else ''}<br>{time.strftime('%Y-%m-%d %H:%M', time.gmtime(p['at'] + 32400))} · <a href=/admin/receipt/{p['id']} target=_blank>캡처 보기</a>{warn}<br><b>통장에서 입금을 확인한 뒤 승인하세요.</b><br>{btn}</div>"
+        out += f"<div class=u><b>{html.escape(p['name'])}</b> · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'], p['quota'], p['extra'], p['link'])[0]} {product(p['months'], p['addon'], p['quota'], p['extra'], p['link'])[1]:,}원{f" · <b>{usd_price(p['months'], p['addon'], p['quota'], p['extra'], p['link'])} USDT 확인</b> (<a href=https://tronscan.org/#/transaction/{p['depositor'][len(COIN_TAG):]} target=_blank>거래 보기</a>)" if p['depositor'].startswith(COIN_TAG) else ''}<br>{time.strftime('%Y-%m-%d %H:%M', time.gmtime(p['at'] + 32400))} · <a href=/admin/receipt/{p['id']} target=_blank>캡처 보기</a>{warn}<br><b>통장에서 입금을 확인한 뒤 승인하세요.</b><br>{btn}</div>"
     for p in q("SELECT * FROM payments WHERE status='refund_req' ORDER BY at"):
         btn = "".join(f"<form method=post action=/admin/payment onsubmit=\"return confirm('{t}할까요?')\">{tok}<input type=hidden name=pid value={p['id']}><button name=action value={a}>{t}</button></form> " for a, t in [("refunded", "환불 완료"), ("deny", "환불 거절")])
-        out += f"<div class=u><b>환불 신청</b> · {html.escape(p['name'])} · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'], p['quota'], p['extra'])[0]}<br>돌려줄 금액(오늘 기준) <b>{refund_amount(p):,}원</b><br>연락처: {html.escape(p['contact'] or '')}<br>돈을 보낸 뒤 '환불 완료'를 누르세요.<br>{btn}</div>"
+        out += f"<div class=u><b>환불 신청</b> · {html.escape(p['name'])} · 입금자 {html.escape(p['depositor'])} · {product(p['months'], p['addon'], p['quota'], p['extra'], p['link'])[0]}<br>돌려줄 금액(오늘 기준) <b>{refund_amount(p):,}원</b><br>연락처: {html.escape(p['contact'] or '')}<br>돈을 보낸 뒤 '환불 완료'를 누르세요.<br>{btn}</div>"
     return out
 
 @app.get("/admin")
@@ -981,7 +1052,11 @@ def sub_card(u, tok):
     note = "<small>Hiddify·v2rayNG 같은 앱에 넣어 쓰세요. 다른 사람과 나눠 쓰면 링크가 차단돼요. 재발급하면 예전 링크는 끊겨요.</small>"
     if not u["sub"]: return note + button("링크 만들기")
     warn = "<p class=err>여러 곳에서 동시에 써서 링크가 차단됐어요. 재발급해 주세요.</p>" if u["blocked"] else ""
-    return f"{warn}<input readonly value='{SUB_URL}/sub/{u['sub']}' onclick=this.select()>{note}{button('재발급')}"
+    awg = ""
+    if u["linkonly"] and not u["blocked"]:
+        files = " · ".join(f"<a href='{SUB_URL}/sub/{u['sub']}/awg/{i}'>{html.escape(n)}</a>" for i, (n, _) in enumerate(awg_confs(u)))
+        if files: awg = f"<p><b>AmneziaWG 설정 파일</b><br>{files}<br><small>AmneziaWG 앱에서 파일로 가져오세요. 한 번에 한 기기에서만 연결돼요. 남에게 주지 마세요.</small></p>"
+    return f"{warn}<input readonly value='{SUB_URL}/sub/{u['sub']}' onclick=this.select()>{note}{awg}{button('재발급')}"
 
 def me_page(s, notice=""):
     now = int(time.time())
@@ -996,7 +1071,7 @@ def me_page(s, notice=""):
     def refund_form(p):
         if p["status"] != "approve": return ""
         return f"<details><summary>환불 신청 (지금 약 {refund_amount(p):,}원)</summary><form method=post action=/me/refund>{tok}<input type=hidden name=pid value={p['id']}><input name=contact placeholder='연락받을 이메일 또는 카톡 ID' required maxlength=60><button class=full>신청하기</button></form></details>"
-    pays = "".join(f"<div class=row><div><b>{product(p['months'], p['addon'], p['quota'], p['extra'])[0]}</b><small>{day(p['at'])} · {product(p['months'], p['addon'], p['quota'], p['extra'])[1]:,}원</small></div><span>{states.get(p['status'], p['status'])}</span></div>{refund_form(p)}" for p in q("SELECT * FROM payments WHERE name=? ORDER BY at DESC LIMIT 10", (u["name"],))) or "<p><small>결제 내역이 없어요.</small></p>"
+    pays = "".join(f"<div class=row><div><b>{product(p['months'], p['addon'], p['quota'], p['extra'], p['link'])[0]}</b><small>{day(p['at'])} · {product(p['months'], p['addon'], p['quota'], p['extra'], p['link'])[1]:,}원</small></div><span>{states.get(p['status'], p['status'])}</span></div>{refund_form(p)}" for p in q("SELECT * FROM payments WHERE name=? ORDER BY at DESC LIMIT 10", (u["name"],))) or "<p><small>결제 내역이 없어요.</small></p>"
     prices = " · ".join(f"{PLANS[m][0]} {won:,}<i></i>원" for m, won in ADDON.items())
     add = "<a class='btn full' style=text-align:center href='/pay?addon=1'>기기 추가하기</a>" if not u["trial"] and u["expires"] > now else "<p><small>유료 이용권을 쓰는 중에 살 수 있어요.</small></p>"
     return account_page(f"""<h1>{html.escape(u['name'])}님</h1>{notice}
@@ -1029,6 +1104,7 @@ def me_do(action: str, req: Request, csrf: str = Form(""), device: str = Form(""
         u = q("SELECT * FROM users WHERE name=?", (name,))[0]
         if (u["trial"] and not u["zh"]) or not u["active"] or u["expires"] <= time.time(): return me_page(s, "<p class=err>유료 이용권을 쓰는 중에만 만들 수 있어요.</p>")
         q("UPDATE users SET sub=?, sub_uuid=?, blocked=0 WHERE name=?", (secrets.token_urlsafe(24), str(uuid.uuid4()), name))
+        if u["linkonly"]: q("UPDATE users SET uuid=? WHERE name=?", (str(uuid.uuid4()), name))  # AmneziaWG 키도 새로
         link_ips.pop(name, None); link_since.pop(name, None)
         msg = "구독 링크를 새로 만들었어요."
     elif action == "remove":
@@ -1287,7 +1363,7 @@ def get_page(notice="", status=200):
 <section class=wrap id=why><h2>{L("Why Bluepine?", "왜 블루파인?")}</h2><div class=cards>{cards}</div>
 <div class=steps>{steps}</div></section>
 <section class="wrap" id=price><h2>{L("Choose a plan", "이용권 선택")}</h2><p class=lead>{L("Pay by Korean bank transfer or USDT. Time is added after we confirm it.", "계좌이체나 USDT 코인으로 결제해요. 입금 확인 후 기간이 늘어나요.")}</p><div class=plans>{plans}</div><table style="width:100%;margin-top:18px;text-align:center;border-collapse:collapse"><tr><th>{L("Data / month", "월 데이터")}</th><th>{L("1 month", "1개월")}</th><th>{L("6 months", "6개월")}</th><th>{L("1 year", "1년")}</th></tr>{"".join(f"<tr><td style=padding:8px><b>{g}GB</b></td>" + "".join(f"<td>{L(f'${USD[g][m]}', f'{w:,}원', yuan(w + ZH_EXTRA))}</td>" for m, w in p.items()) + "</tr>" for g, p in PRICES.items())}</table></section>
-<section class=wrap id=sublink><h2>{L("Subscription link only", "구독 링크 전용", "仅订阅链接")}</h2><p class=lead>{L("No Bluepine app needed. Same price as the plans above. After paying, get your link in My account and add it to one of these apps. Do not share it.", "Bluepine 앱 없이 쓰는 방식이에요. 가격은 위 요금제와 같아요. 결제 후 내 계정에서 링크를 만들어 아래 앱에 넣으세요. 남과 나눠 쓰면 차단돼요.", "无需 Bluepine 应用，价格与上面的套餐相同。付款后在“我的账号”生成链接，添加到下面的应用中。请勿分享给他人。")}</p><div class=refund><p><b>iPhone</b><span><a href=https://hiddify.com rel=noopener target=_blank>Hiddify</a> · V2Box</span></p><p><b>Android</b><span><a href="https://play.google.com/store/apps/details?id=app.hiddify.com" rel=noopener target=_blank>Hiddify</a> · <a href=https://github.com/2dust/v2rayNG/releases rel=noopener target=_blank>v2rayNG</a></span></p></div><p class=lead>{L("Install the app before travelling to China. It may not be available there.", "중국에 가기 전에 앱을 미리 설치하세요. 현지에서는 못 받을 수 있어요.", "请在前往中国大陆前安装应用，当地可能无法下载。")}</p><p style=text-align:center><a href=/pay style="display:inline-block;background:#2F6BFF;color:#fff;border-radius:12px;padding:13px 40px;font-weight:700">{L("Pay", "결제하기", "付款")}</a></p></section>
+<section class=wrap id=sublink><h2>{L("Subscription link only", "구독 링크 전용", "仅订阅链接")}</h2><p class=lead>{L("Cheaper, without the Bluepine app. Choose your data (10-1000GB) and 1-5 devices. Includes a speed-first profile and AmneziaWG files.", "Bluepine 앱 없이 더 싸게 써요. 데이터(10~1000GB)와 기기(1~5대)를 직접 고르고, 속도 우선 연결과 AmneziaWG 설정 파일도 드려요.", "不含 Bluepine 应用，价格更低。自选流量（10~1000GB）和设备数（1~5台），并提供速度优先线路和 AmneziaWG 配置文件。")}</p><p style=text-align:center><b>{L(f"From ${usd_price(1, 0, 50, 0, 1)} / month (50GB)", f"월 {link_price(1, 50, 1):,}원부터 (50GB)", f"每月 {yuan(link_price(1, 50, 1) + ZH_EXTRA)} 起（50GB）")}</b></p><div class=refund><p><b>iPhone</b><span><a href=https://hiddify.com rel=noopener target=_blank>Hiddify</a> · V2Box</span></p><p><b>Android</b><span><a href="https://play.google.com/store/apps/details?id=app.hiddify.com" rel=noopener target=_blank>Hiddify</a> · <a href=https://github.com/2dust/v2rayNG/releases rel=noopener target=_blank>v2rayNG</a></span></p></div><p class=lead>{L("Install the app before travelling to China. It may not be available there.", "중국에 가기 전에 앱을 미리 설치하세요. 현지에서는 못 받을 수 있어요.", "请在前往中国大陆前安装应用，当地可能无法下载。")}</p><p style=text-align:center><a href="/pay?link=1" style="display:inline-block;background:#2F6BFF;color:#fff;border-radius:12px;padding:13px 40px;font-weight:700">{L("Pay", "결제하기", "付款")}</a></p></section>
 <section class=wrap id=refund><h2>{L("Refunds", "환불 안내")}</h2><div class=refund><p><b>{L("Within 7 days of payment", "결제 후 7일 이내")}</b><span>{L("Full refund", "전액 환불")}</span></p><p><b>{L("After 7 days", "7일이 지나면")}</b><span>{L("Unused days refunded", "안 쓴 기간만큼 환불")}</span></p><p><b>{L("How", "신청 방법")}</b><span><a href=/login>{L("My account &gt; Payments", "내 계정 &gt; 결제 내역")}</a></span></p></div></section>
 <section class=band id=signup><div class="wrap split"><div><h2>{L("Try it free for 7 days", "7일 무료로 써 보세요")}</h2><p>{L("Make an ID, download the app, and log in. No payment info needed.", "아이디를 만들고 앱을 받아 로그인하면 끝이에요. 결제 정보는 필요 없어요.")}</p></div>
 <form method=post action=/signup><input name=name aria-label=ID placeholder="ID (3-20, A-Z 0-9)" pattern="[A-Za-z0-9_-]{{3,20}}" autocomplete=username required>
