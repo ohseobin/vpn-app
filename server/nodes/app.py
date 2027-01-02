@@ -5,6 +5,7 @@ from fastapi.responses import PlainTextResponse, HTMLResponse, RedirectResponse,
 from pydantic import BaseModel, Field
 import verify
 from site_lang import SITE_JA, SITE_RU
+from globe import GLOBE
 
 DB = os.environ.get("VPN_DB", "/var/lib/vpn/vpn.db")
 XRAY = os.environ.get("XRAY_CONFIG", "/usr/local/etc/xray/config.json")
@@ -1643,7 +1644,7 @@ def get_page(notice="", status=200):
 <section class="wrap hero"><div><span class=tag>{L("7 days free", "7일 무료 체험")}</span><h1>{L("Connect with<br><u>one button</u>", "버튼 하나로<br><u>간편하게 연결</u>")}</h1>
 <p>{L("A simple VPN for Android and Windows. No auto-billing.", "안드로이드와 윈도우에서 쓰는 VPN. 자동 결제가 없어요.")}</p>
 <div class=acts><a class=main href=#signup>{L("Start free", "무료로 시작하기")}</a><a class=sec href=#sublink>{L("Use a subscription link", "구독 링크로 쓰기", "使用订阅链接")}</a></div></div>
-<div class=phone aria-hidden=true>{MASCOT}<b>{L("Connected", "연결됨")}</b><small>🇯🇵 {L("Japan · Tokyo", "일본 · 도쿄")}</small><div class=sw></div></div></section>
+{GLOBE}</section>
 <section class=wrap id=servers><h2>{L("Server locations", "서버 위치")}</h2><ul class=chips>{servers}</ul></section>
 <section class=wrap id=sublink><h2>{L("Subscription link (recommended)", "구독 링크 (추천)", "订阅链接（推荐）")}</h2><p class=lead>{L("Cheaper, without the Bluepine app. Choose your data (10-1000GB) and 1-5 devices. Includes a speed-first profile and AmneziaWG files.", "Bluepine 앱 없이 더 싸게 써요. 데이터(10~1000GB)와 기기(1~5대)를 직접 고르고, 속도 우선 연결과 AmneziaWG 설정 파일도 드려요.", "不含 Bluepine 应用，价格更低。自选流量（10~1000GB）和设备数（1~5台），并提供速度优先线路和 AmneziaWG 配置文件。")}</p><p style=text-align:center><b>{L(f"From ${usd_price(1, 0, 50, 0, 1)} / month (50GB)", f"월 {link_price(1, 50, 1):,}원부터 (50GB)", f"每月 {yuan(link_price(1, 50, 1) + ZH_EXTRA)} 起（50GB）")}</b></p><div class=refund><p><b>iPhone</b><span><a href=https://hiddify.com rel=noopener target=_blank>Hiddify</a> · V2Box</span></p><p><b>Android</b><span><a href="https://play.google.com/store/apps/details?id=app.hiddify.com" rel=noopener target=_blank>Hiddify</a> · <a href=https://github.com/2dust/v2rayNG/releases rel=noopener target=_blank>v2rayNG</a></span></p></div><p class=lead>{L("Install the app before travelling to China. It may not be available there.", "중국에 가기 전에 앱을 미리 설치하세요. 현지에서는 못 받을 수 있어요.", "请在前往中国大陆前安装应用，当地可能无法下载。")}</p><p style=text-align:center><a href="/pay?link=1" style="display:inline-block;background:#2F6BFF;color:#fff;border-radius:12px;padding:13px 40px;font-weight:700">{L("Pay", "결제하기", "付款")}</a></p></section>
 <section class=wrap id=why><h2>{L("Why Bluepine?", "왜 블루파인?")}</h2><div class=cards>{cards}</div>
