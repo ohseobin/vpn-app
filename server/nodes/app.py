@@ -1371,7 +1371,7 @@ def download(name: str):
             return FileResponse(os.path.join(RELEASES, file), media_type=mime, filename=file)
     raise HTTPException(404)
 
-CAPTCHA = os.environ.get("CAPTCHA", "1") == "1"
+CAPTCHA = os.environ.get("CAPTCHA", "0") == "1"
 pending = {}  # 이메일 인증을 기다리는 가입. 메모리에만 10분
 mails = {}  # 접속 주소 해시 -> 메일 보낸 시각들
 signups = {}  # 접속 주소 해시 -> 가입 시각. 메모리에만 두고 디스크에는 남기지 않는다.
@@ -1528,7 +1528,8 @@ def get_page(notice="", status=200):
     servers = "".join(f"<li><i>{f}</i><b>{L(en, ko)}</b><small>{L(c, d)}</small></li>" for f, en, ko, c, d in [
         ("🇯🇵", "Japan", "일본", "Tokyo", "도쿄"), ("🇸🇬", "Singapore", "싱가포르", "Singapore", "싱가포르"),
         ("🇺🇸", "USA", "미국", "Oregon", "오리건"), ("🇮🇪", "Ireland", "아일랜드", "Dublin", "더블린")])
-    cid, picture = verify.captcha()
+    cid, picture = verify.captcha() if CAPTCHA else ("", "")
+    robot = f'<div class=cap>{picture}</div><input type=hidden name=cid value={cid}><input name=answer inputmode=numeric maxlength=5 aria-label=captcha placeholder="12345" required autocomplete=off><small>{L("Enter the numbers", "그림의 숫자 5개를 입력하세요", "请输入图中的数字")}</small>' if CAPTCHA else ""
     mail = "<input name=email type=email aria-label=Email placeholder=Email maxlength=120 autocomplete=email required>" if verify.mail_on() else ""
     def plan(en, ko, price_en, price_ko, note_en, note_ko, href, act_en, act_ko, badge="", hot=""):
         tag = f"<em>{badge}</em>" if badge else ""
@@ -1562,7 +1563,7 @@ def get_page(notice="", status=200):
 <section class=band id=signup><div class="wrap split"><div><h2>{L("Try it free for 7 days", "7일 무료로 써 보세요")}</h2><p>{L("Make an ID, download the app, and log in. No payment info needed.", "아이디를 만들고 앱을 받아 로그인하면 끝이에요. 결제 정보는 필요 없어요.")}</p></div>
 <form method=post action=/signup><input name=name aria-label=ID placeholder="ID (3-20, A-Z 0-9)" pattern="[A-Za-z0-9_-]{{3,20}}" autocomplete=username required>
 <input name=password type=password aria-label=Password placeholder="Password (8+)" minlength=8 maxlength=128 autocomplete=new-password required>
-{mail}<div class=cap>{picture}</div><input type=hidden name=cid value={cid}><input name=answer inputmode=numeric maxlength=5 aria-label=captcha placeholder="12345" required autocomplete=off><small>{L("Enter the numbers", "그림의 숫자 5개를 입력하세요", "请输入图中的数字")}</small>
+{mail}{robot}
 <input type=hidden name=lang id=signlang><button>{L("Create account", "계정 만들기")}</button></form></div></section>
 <section class=wrap id=download><h2>{L("Download", "다운로드")}</h2><p class=lead>{L("Android: allow installs from this source when asked. Windows: extract all files, then run Bluepine.exe.", '안드로이드는 "이 출처 허용"을 켜 주세요. 윈도우는 압축을 모두 풀고 Bluepine.exe를 실행하세요.')}</p>
 <div class=dls>{button("apk", "Android")}{button("windows", "Windows")}</div></section>
