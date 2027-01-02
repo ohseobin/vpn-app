@@ -348,6 +348,20 @@ SHARE_IPS, SHARE_SECONDS, SEEN_SECONDS = 3, 600, 150
 salt = secrets.token_bytes(16)
 link_ips, link_since, wg_last = {}, {}, {}  # 접속 주소는 해시로 메모리에만 잠깐 둔다
 
+GEOSITE = os.environ.get("GEOSITE", "/usr/local/share/xray/geosite.dat")
+
+def add_adblock(cfg):
+    """광고 도메인을 서버에서 막는다. geosite.dat이 없으면 건드리지 않는다."""
+    if not os.path.exists(GEOSITE): return
+    for ib in cfg["inbounds"]:  # 도메인을 알아야 막을 수 있다. routeOnly: 목적지는 바꾸지 않는다
+        if ib.get("tag") != "api": ib["sniffing"] = {"enabled": True, "destOverride": ["http", "tls", "quic"], "routeOnly": True}
+    out = cfg.setdefault("outbounds", [])
+    if not out: out.append({"protocol": "freedom"})  # 첫 번째가 기본 출구
+    if not any(o.get("tag") == "adblock" for o in out): out.append({"tag": "adblock", "protocol": "blackhole"})
+    rules = cfg.setdefault("routing", {}).setdefault("rules", [])
+    if not any(r.get("outboundTag") == "adblock" for r in rules):
+        rules.append({"type": "field", "domain": ["geosite:category-ads-all"], "outboundTag": "adblock"})
+
 def add_stats(cfg):
     """Xray에 사용량 집계를 켠다. 바뀌었으면 True."""
     before = json.dumps(cfg, sort_keys=True)
@@ -360,6 +374,7 @@ def add_stats(cfg):
     rules = cfg.setdefault("routing", {}).setdefault("rules", [])
     if not any(r.get("outboundTag") == "api" for r in rules):
         rules.insert(0, {"type": "field", "inboundTag": ["api"], "outboundTag": "api"})
+    add_adblock(cfg)
     return json.dumps(cfg, sort_keys=True) != before
 
 def xray_api(*a):
@@ -567,7 +582,7 @@ def awg_confs(u):
     out = []
     for name, a in servers:
         params = "".join(f"{k} = {v}\n" for k, v in a["params"].items())
-        out.append((name, f"[Interface]\nPrivateKey = {info['privateKey']}\nAddress = {info['address']}\nDNS = 1.1.1.1\nMTU = 1280\n{params}\n[Peer]\nPublicKey = {a['serverKey']}\nAllowedIPs = 0.0.0.0/0\nEndpoint = {a['endpoint']}\nPersistentKeepalive = 25\n"))
+        out.append((name, f"[Interface]\nPrivateKey = {info['privateKey']}\nAddress = {info['address']}\nDNS = 94.140.14.14, 94.140.15.15\nMTU = 1280\n{params}\n[Peer]\nPublicKey = {a['serverKey']}\nAllowedIPs = 0.0.0.0/0\nEndpoint = {a['endpoint']}\nPersistentKeepalive = 25\n"))
     return out
 
 AWG_VARIANTS = (None, (1200, 8), (1120, 3))  # (MTU, Jc). 첫 번째는 서버가 준 값 그대로

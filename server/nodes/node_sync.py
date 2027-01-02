@@ -11,6 +11,20 @@ def ss_key(psk, uuid):
 XRAY = "/usr/local/bin/xray"
 wg_last = {}
 
+GEOSITE = os.environ.get("GEOSITE", "/usr/local/share/xray/geosite.dat")
+
+def add_adblock(cfg):
+    """광고 도메인을 서버에서 막는다. geosite.dat이 없으면 건드리지 않는다."""
+    if not os.path.exists(GEOSITE): return
+    for ib in cfg["inbounds"]:  # 도메인을 알아야 막을 수 있다. routeOnly: 목적지는 바꾸지 않는다
+        if ib.get("tag") != "api": ib["sniffing"] = {"enabled": True, "destOverride": ["http", "tls", "quic"], "routeOnly": True}
+    out = cfg.setdefault("outbounds", [])
+    if not out: out.append({"protocol": "freedom"})  # 첫 번째가 기본 출구
+    if not any(o.get("tag") == "adblock" for o in out): out.append({"tag": "adblock", "protocol": "blackhole"})
+    rules = cfg.setdefault("routing", {}).setdefault("rules", [])
+    if not any(r.get("outboundTag") == "adblock" for r in rules):
+        rules.append({"type": "field", "domain": ["geosite:category-ads-all"], "outboundTag": "adblock"})
+
 def add_stats(cfg):
     """Xray에 사용량 집계를 켠다. 바뀌었으면 True."""
     before = json.dumps(cfg, sort_keys=True)
@@ -23,6 +37,7 @@ def add_stats(cfg):
     rules = cfg.setdefault("routing", {}).setdefault("rules", [])
     if not any(r.get("outboundTag") == "api" for r in rules):
         rules.insert(0, {"type": "field", "inboundTag": ["api"], "outboundTag": "api"})
+    add_adblock(cfg)
     return json.dumps(cfg, sort_keys=True) != before
 
 def xray_api(*a):
@@ -74,10 +89,16 @@ def apply_xray(users, subs=(), before_restart=lambda: None):
             new += [{"id": s["uuid"], **flow, "email": "s:" + s["name"]} for s in subs]
         changed = changed or new != st["clients"]
         st["clients"] = new
+    plain = json.dumps(cfg)
     changed = add_stats(cfg) or changed
     if changed:
         before_restart()
-        with open(CONF, "w") as f: json.dump(cfg, f, indent=2)
+        tmp = CONF + ".new.json"
+        with open(tmp, "w") as f: json.dump(cfg, f, indent=2)
+        if subprocess.run([XRAY, "run", "-test", "-c", tmp], capture_output=True).returncode:  # 못 읽으면 추가 설정만 뺀다
+            with open(tmp, "w") as f: f.write(plain)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, CONF)
         subprocess.run(["systemctl", "restart", "xray"], check=True)
 
 def apply_peers(users, cmd, iface, ip_key):
