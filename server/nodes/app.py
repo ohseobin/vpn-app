@@ -82,6 +82,10 @@ Bluepine 이용권=Bluepine 套餐
 만료됨=已过期
 일 남음=天剩余
 이용 기간 연장=续费
+계정이 없어도 돼요. 코드를 넣으면 계정을 바로 만들어 드려요. 이미 계정이 있으면 로그인한 뒤 입력하세요.=无需账号。输入兑换码即可自动创建账号。已有账号请登录后输入。
+아이디와 비밀번호는 지금만 보여요. 꼭 적어 두거나 캡처하세요.=账号和密码只显示这一次，请记录或截图。
+Bluepine 앱에도 이 아이디와 비밀번호로 로그인해요.=Bluepine 应用也用此账号和密码登录。
+내 계정으로 가기=进入我的账号
 이용권 코드=兑换码
 코드 사용=兑换
 코드를 적용했어요!=兑换成功！
@@ -1088,6 +1092,7 @@ button,.btn{{display:inline-block;border:0;border-radius:11px;padding:10px 16px;
 def login_page(notice="", status=200):
     return account_page(f"""<h1>로그인</h1><div class=card><form method=post action=/login><input name=name placeholder="아이디" autocomplete=username required maxlength=32>
 <input name=password type=password placeholder="비밀번호" autocomplete=current-password required maxlength=128><button class=full>로그인</button></form>{notice}</div>
+<div class=card><h2>이용권 코드</h2><small>계정이 없어도 돼요. 코드를 넣으면 계정을 바로 만들어 드려요. 이미 계정이 있으면 로그인한 뒤 입력하세요.</small><form method=post action=/login><input name=code placeholder="XXXX-XXXX-XXXX" required maxlength=60 autocapitalize=characters><button class=full>코드 사용</button></form></div>
 <p style=margin-top:14px>계정이 없나요? <a href=/get#signup>7일 무료로 만들기</a></p>""", status)
 
 def client(req): return req.headers.get("x-client-ip") or req.client.host
@@ -1104,6 +1109,34 @@ def check_password(req, name, password):
         return None
     return rows[0]
 
+def code_signup(req, code):
+    """로그인 없이 코드만 넣으면 계정을 새로 만들어 적용한다."""
+    key = (client(req), "code")
+    throttle(key)
+    if not q("SELECT 1 FROM codes WHERE hash=? AND used_by IS NULL", (code_hash(code),)):
+        fails.setdefault(key, []).append(time.time())
+        return login_page("<p class=err>없거나 이미 쓴 코드예요.</p>", 400)
+    name = "bp" + "".join(secrets.choice(CODE_CHARS) for _ in range(8)).lower()
+    while name_taken(name): name += secrets.choice("23456789")
+    password = "".join(secrets.choice(CODE_CHARS) for _ in range(10)).lower()
+    q("INSERT INTO users(name,pw,uuid,expires,max_devices,trial) VALUES(?,?,?,0,1,1)", (name, ph.hash(password), str(uuid.uuid4())))
+    error = redeem(req, name, code)
+    if error:
+        q("DELETE FROM users WHERE name=?", (name,))
+        return login_page(f"<p class=err>{error}</p>", 400)
+    token = secrets.token_urlsafe(24)
+    q("UPDATE users SET sub=?, sub_uuid=? WHERE name=?", (token, str(uuid.uuid4()), name))
+    try: sync_xray()
+    except Exception as e: print("sync failed:", e)  # 1분 안에 다시 맞춰진다
+    u = q("SELECT * FROM users WHERE name=?", (name,))[0]
+    app_note = "" if u["linkonly"] else "<small>Bluepine 앱에도 이 아이디와 비밀번호로 로그인해요.</small>"
+    r = account_page(f"""<h1>코드를 적용했어요!</h1>
+<div class=card><p class=err>아이디와 비밀번호는 지금만 보여요. 꼭 적어 두거나 캡처하세요.</p><p>아이디: <b>{name}</b><br>비밀번호: <b>{password}</b></p><small>{day(u['expires'])}까지</small>{app_note}</div>
+<div class=card><h2>구독 링크</h2><input readonly value='{SUB_URL}/sub/{token}' onclick=this.select()><small>Hiddify·v2rayNG 같은 앱에 넣어 쓰세요. 다른 사람과 나눠 쓰면 링크가 차단돼요. 재발급하면 예전 링크는 끊겨요.</small></div>
+<a class='btn full' style=text-align:center href=/me>내 계정으로 가기</a>""")
+    r.set_cookie("uid", web_login(name).headers["set-cookie"].split("uid=")[1].split(";")[0], httponly=True, secure=True, samesite="lax", max_age=7 * 86400)
+    return r
+
 @app.get("/login")
 def login_form(req: Request):
     return RedirectResponse("/me", 303) if web_session(req) else login_page()
@@ -1117,7 +1150,8 @@ def web_login(name):
     return r
 
 @app.post("/login")
-def web_login_post(req: Request, name: str = Form("", max_length=32), password: str = Form("", max_length=128)):
+def web_login_post(req: Request, name: str = Form("", max_length=32), password: str = Form("", max_length=128), code: str = Form("", max_length=60)):
+    if code: return code_signup(req, code)  # 중계 서버가 허용한 주소(/login)를 같이 쓴다
     u = check_password(req, name, password)
     return web_login(u["name"]) if u else login_page("<p class=err>아이디 또는 비밀번호가 틀렸어요.</p>", 401)
 
