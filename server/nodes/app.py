@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 import verify
 from site_lang import SITE_JA, SITE_RU
 from globe import GLOBE
-import china
+import country
 
 DB = os.environ.get("VPN_DB", "/var/lib/vpn/vpn.db")
 XRAY = os.environ.get("XRAY_CONFIG", "/usr/local/etc/xray/config.json")
@@ -436,7 +436,7 @@ def record(usage, ips):
         if n > 0: q("UPDATE users SET used=COALESCE(used,0)+? WHERE name=?", (int(n), name))
     now = time.time()
     for name, seen in ips.items():
-        china.note(name.removeprefix("u:"), seen)
+        country.note(name.removeprefix("u:"), seen)
         if name.startswith("u:"): continue
         for ip in seen:
             link_ips.setdefault(name, {})[hashlib.sha256(salt + ip.encode()).hexdigest()] = now
@@ -994,7 +994,7 @@ def quota_options(current):
 
 def dashboard(s, notice=""):
     tok = f"<input type=hidden name=csrf value={s['csrf']}>"
-    out = f"{admin_payments(tok)}{code_admin(tok)}<p>최근 1시간 중국에서 접속한 계정: <b>{china.count()}개</b></p><h2>계정 관리</h2>{notice}<form method=post action=/admin/create>{tok}<input name=name placeholder='새 ID(영문,숫자)' pattern='[A-Za-z0-9_-]{{3,32}}' required> <select name=days><option value=7>7일<option value=30>30일</select> <select name=gb>{quota_options(None)}</select> <input name=password placeholder='비밀번호(비우면 자동)' minlength=8 maxlength=128> <button>계정 만들기</button></form>"
+    out = f"{admin_payments(tok)}{code_admin(tok)}<p>최근 1시간 접속 나라: <b>{" · ".join(f"{n} {c}개" for n, c in country.summary()) or "없음"}</b></p><h2>계정 관리</h2>{notice}<form method=post action=/admin/create>{tok}<input name=name placeholder='새 ID(영문,숫자)' pattern='[A-Za-z0-9_-]{{3,32}}' required> <select name=days><option value=7>7일<option value=30>30일</select> <select name=gb>{quota_options(None)}</select> <input name=password placeholder='비밀번호(비우면 자동)' minlength=8 maxlength=128> <button>계정 만들기</button></form>"
     for u in q("SELECT * FROM users ORDER BY name"):
         n = html.escape(u["name"])
         state = "정지" if not u["active"] else "만료" if u["expires"] <= time.time() else "사용 중"
@@ -1541,11 +1541,11 @@ def privacy():
     mail = f"<a href=mailto:{html.escape(CONTACT)}>{html.escape(CONTACT)}</a>" if CONTACT else "(연락처 준비 중)"
     return account_page(f"""<h1>개인정보처리방침</h1>
 <div class=card><h2>모으는 정보</h2><p>아이디, 비밀번호(복원할 수 없게 변환해 저장), 기기 식별값(변환해 저장), 무료 체험 중복 확인용 쿠키(1년), 기기 모델명, 마지막 사용 시각, 이용 기간.<br>결제할 때: 입금자 이름, 결제 내역, 이체 화면 캡처, 환불 신청 시 연락처.<br>복구 이메일을 등록하면(선택): 주소는 번호 메일 발송에만 쓰고, 복원할 수 없게 변환해 저장.</p></div>
-<div class=card><h2>VPN 통신</h2><p>VPN 서버의 접속 기록과 오류 기록을 끄고 운영합니다. 방문한 사이트와 통신 내용을 저장하지 않으며, 통신 데이터를 판매하거나 광고에 쓰거나 제3자에게 주지 않습니다.<br>데이터 한도를 적용하려고 계정별 사용량(바이트 수)을 저장합니다. 구독 링크를 돌려쓰는지 확인할 때만 접속 IP 주소를 쓰며, 서버 메모리에서 잠깐 비교하고 저장하지 않습니다.<br>서비스 상태를 보려고 접속 IP가 중국 대역인지 확인하며, IP는 저장하지 않고 최근 1시간의 계정 수만 메모리에 둡니다.<br>연결에 필요한 접속 정보는 서버 메모리에 잠시 남을 수 있고, 앱·웹 서버에 접속할 때의 IP 주소는 보안과 장애 확인을 위한 서버 기록에 남을 수 있습니다.</p></div>
+<div class=card><h2>VPN 통신</h2><p>VPN 서버의 접속 기록과 오류 기록을 끄고 운영합니다. 방문한 사이트와 통신 내용을 저장하지 않으며, 통신 데이터를 판매하거나 광고에 쓰거나 제3자에게 주지 않습니다.<br>데이터 한도를 적용하려고 계정별 사용량(바이트 수)을 저장합니다. 구독 링크를 돌려쓰는지 확인할 때만 접속 IP 주소를 쓰며, 서버 메모리에서 잠깐 비교하고 저장하지 않습니다.<br>서비스 상태를 보려고 접속 IP로 나라를 확인하며, IP는 저장하지 않고 최근 1시간의 나라별 계정 수만 메모리에 둡니다.<br>연결에 필요한 접속 정보는 서버 메모리에 잠시 남을 수 있고, 앱·웹 서버에 접속할 때의 IP 주소는 보안과 장애 확인을 위한 서버 기록에 남을 수 있습니다.</p></div>
 <div class=card><h2>외부 서비스</h2><p>서버는 Amazon Web Services를 이용합니다. 앱에서 유출 확인을 켜면 입력한 이메일이 XposedOrNot에 전송됩니다(끄면 전송하지 않습니다). 연결 속도를 시험할 때 Google의 확인 주소에 접속합니다.</p></div>
 <div class=card><h2>보관과 삭제</h2><p>이체 화면 캡처는 승인하거나 거절하면 삭제합니다. 계정을 삭제하면 계정·기기 정보를 지웁니다. 결제 내역, 관리 작업 기록(아이디와 시각), 무료 체험 중복 확인용 기기 식별값은 남습니다.</p></div>
 <div class=card><h2>삭제 요청과 문의</h2><p>{mail}</p></div>
-<div class=card><h2>Summary in English</h2><p>We store your account ID, a password hash, a hashed device identifier, device model, last-use time and payment records. VPN access and error logs are turned off; we do not store the sites you visit or your traffic, and we do not sell or share it. We count the bytes each account uses for data limits. Connecting IP addresses are used to detect shared subscription links, only in memory, and are not stored. We also check whether they are in China and keep only a one-hour count in memory. The optional leak check sends your email to XposedOrNot.</p></div>
+<div class=card><h2>Summary in English</h2><p>We store your account ID, a password hash, a hashed device identifier, device model, last-use time and payment records. VPN access and error logs are turned off; we do not store the sites you visit or your traffic, and we do not sell or share it. We count the bytes each account uses for data limits. Connecting IP addresses are used to detect shared subscription links, only in memory, and are not stored. We also look up their country and keep only one-hour counts per country in memory. The optional leak check sends your email to XposedOrNot.</p></div>
 <small>시행일 2026-12-30</small>""")
 
 @app.get("/get")

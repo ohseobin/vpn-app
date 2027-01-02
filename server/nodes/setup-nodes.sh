@@ -12,7 +12,7 @@ for r in ap-northeast-1 ap-southeast-1 us-west-2 eu-west-1; do
 done
 O="-o StrictHostKeyChecking=accept-new"
 scp $O -i "$TK" vpn-nodes.zip ubuntu@$TOKYO:/tmp/
-ssh $O -i "$TK" ubuntu@$TOKYO 'rm -rf ~/up && mkdir ~/up && cd ~/up && python3 -m zipfile -e /tmp/vpn-nodes.zip . && sudo cp /opt/vpn/app.py /opt/vpn/app.py.bak && sudo cp app.py verify.py site_lang.py globe.py china.py /opt/vpn/ && sudo python3 tokyo_obfs.py && sudo bash wg.sh && sudo bash hop.sh && sudo systemctl restart vpn-api && sleep 3 && systemctl is-active vpn-api'
+ssh $O -i "$TK" ubuntu@$TOKYO 'rm -rf ~/up && mkdir ~/up && cd ~/up && python3 -m zipfile -e /tmp/vpn-nodes.zip . && sudo cp /opt/vpn/app.py /opt/vpn/app.py.bak && sudo cp app.py verify.py site_lang.py globe.py country.py /opt/vpn/ && (sudo curl -fsSL --retry 2 -o /opt/vpn/country.dat https://github.com/v2fly/geoip/releases/latest/download/geoip.dat && sudo chmod 644 /opt/vpn/country.dat || echo "나라 표시는 나중에 다시") && sudo python3 tokyo_obfs.py && sudo bash wg.sh && sudo bash hop.sh && sudo systemctl restart vpn-api && sleep 3 && systemctl is-active vpn-api'
 
 ssh $O -i "$TK" ubuntu@$TOKYO 'sudo python3 ~/up/cdn.py && sudo systemctl restart vpn-api' || echo "CDN은 나중에 다시"
 
