@@ -44,6 +44,16 @@ def xray_api(*a):
     r = subprocess.run([XRAY, "api", a[0], "--server=127.0.0.1:10085", *a[1:]], check=True, capture_output=True, text=True, timeout=10)
     return json.loads(r.stdout or "{}")
 
+def add_endpoints(active, names, ips):
+    """AmneziaWG·WireGuard로 방금 통신한 계정의 접속 주소. 나라 확인에만 쓴다("u:")."""
+    for cmd, iface in {(c, i) for c, i, _ in active}:
+        try: out = subprocess.run([cmd, "show", iface, "endpoints"], check=True, capture_output=True, text=True, timeout=10).stdout
+        except Exception: continue
+        for line in out.splitlines():
+            key, _, end = line.partition("\t")
+            if (cmd, iface, key) in active and end != "(none)":
+                ips.setdefault("u:" + names[key], []).append(end.rsplit(":", 1)[0])
+
 def collect(users, usage, ips):
     """usage에는 바이트를 더하고(보낼 때까지 보관), ips에는 지금 접속 주소를 담는다."""
     try:
@@ -57,6 +67,7 @@ def collect(users, usage, ips):
     except Exception:
         pass
     names = {u["awgKey"]: u["name"] for u in users if "awgKey" in u}
+    active = set()
     for cmd, iface in (("awg", "awg0"), ("wg", "wg0")):
         try:
             out = subprocess.run([cmd, "show", iface, "transfer"], check=True, capture_output=True, text=True, timeout=10).stdout
@@ -68,6 +79,8 @@ def collect(users, usage, ips):
             wg_last[(iface, key)] = total
             if last is not None and key in names:
                 usage[names[key]] = usage.get(names[key], 0) + (total - last if total >= last else total)
+                if total != last: active.add((cmd, iface, key))
+    add_endpoints(active, names, ips)
 
 def apply_xray(users, subs=(), before_restart=lambda: None):
     cfg = json.load(open(CONF))

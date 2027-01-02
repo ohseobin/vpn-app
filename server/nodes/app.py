@@ -405,6 +405,16 @@ def xray_api(*a):
     r = subprocess.run([XRAY_BIN, "api", a[0], "--server=" + STATS_API, *a[1:]], check=True, capture_output=True, text=True, timeout=10)
     return json.loads(r.stdout or "{}")
 
+def add_endpoints(active, names, ips):
+    """AmneziaWG·WireGuard로 방금 통신한 계정의 접속 주소. 나라 확인에만 쓴다("u:")."""
+    for cmd, iface in {(c, i) for c, i, _ in active}:
+        try: out = subprocess.run([cmd, "show", iface, "endpoints"], check=True, capture_output=True, text=True, timeout=10).stdout
+        except Exception: continue
+        for line in out.splitlines():
+            key, _, end = line.partition("\t")
+            if (cmd, iface, key) in active and end != "(none)":
+                ips.setdefault("u:" + names[key], []).append(end.rsplit(":", 1)[0])
+
 def collect():
     """이 서버의 (계정별 바이트, 링크별 접속 주소)."""
     usage, ips = {}, {}
@@ -420,6 +430,7 @@ def collect():
         pass
     if os.environ.get("AWG_SECRET"):
         names = {awg_keys(r["uuid"])[1]: r["name"] for r in q("SELECT name, uuid FROM users")}
+        active = set()
         for cmd, iface in ((AWG, "awg0"), (WG, "wg0")):
             try:
                 out = subprocess.run([cmd, "show", iface, "transfer"], check=True, capture_output=True, text=True, timeout=10).stdout
@@ -431,6 +442,8 @@ def collect():
                 wg_last[(iface, key)] = total
                 if last is not None and key in names:  # 첫 관측은 기준점으로만 쓴다
                     usage[names[key]] = usage.get(names[key], 0) + (total - last if total >= last else total)
+                    if total != last: active.add((cmd, iface, key))
+        add_endpoints(active, names, ips)
     return usage, ips
 
 def record(usage, ips):
@@ -996,7 +1009,7 @@ def quota_options(current):
 
 def dashboard(s, notice=""):
     tok = f"<input type=hidden name=csrf value={s['csrf']}>"
-    out = f"{admin_payments(tok)}{code_admin(tok)}<p>최근 1시간 접속 나라: <b>{" · ".join(f"{n} {c}개" for n, c in country.summary()) or "없음"}</b></p><h2>계정 관리</h2>{notice}<form method=post action=/admin/create>{tok}<input name=name placeholder='새 ID(영문,숫자)' pattern='[A-Za-z0-9_-]{{3,32}}' required> <select name=days><option value=7>7일<option value=30>30일</select> <select name=gb>{quota_options(None)}</select> <input name=password placeholder='비밀번호(비우면 자동)' minlength=8 maxlength=128> <button>계정 만들기</button></form>"
+    out = f"{admin_payments(tok)}{code_admin(tok)}<p>최근 1시간 접속 나라: <b>{(" · ".join(f"{n} {c}개" for n, c in country.summary()) or "없음") if os.path.exists(country.GEOIP) else "나라 파일이 없어요 (setup-nodes.sh를 다시 실행해 주세요)"}</b></p><h2>계정 관리</h2>{notice}<form method=post action=/admin/create>{tok}<input name=name placeholder='새 ID(영문,숫자)' pattern='[A-Za-z0-9_-]{{3,32}}' required> <select name=days><option value=7>7일<option value=30>30일</select> <select name=gb>{quota_options(None)}</select> <input name=password placeholder='비밀번호(비우면 자동)' minlength=8 maxlength=128> <button>계정 만들기</button></form>"
     for u in q("SELECT * FROM users ORDER BY name"):
         n = html.escape(u["name"])
         state = "정지" if not u["active"] else "만료" if u["expires"] <= time.time() else "사용 중"
