@@ -52,8 +52,8 @@ def collect(users, usage, ips):
             usage[name] = usage.get(name, 0) + int(st.get("value", 0))
         for item in xray_api("statsgetallonlineusers").get("users", []):
             email = item.split(">>>")[1]
-            if email.startswith("s:"):
-                ips[email[2:]] = list(xray_api("statsonlineiplist", "-email", email).get("ips", {}))
+            if email[:2] in ("u:", "s:"):  # 앱 접속("u:")은 중국 접속 확인에만 쓴다
+                ips[email[2:] if email[0] == "s" else email] = list(xray_api("statsonlineiplist", "-email", email).get("ips", {}))
     except Exception:
         pass
     names = {u["awgKey"]: u["name"] for u in users if "awgKey" in u}
