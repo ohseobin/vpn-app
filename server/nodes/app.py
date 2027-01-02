@@ -273,7 +273,7 @@ def awg_ip(rowid):
     return f"10.66.{rowid // 250 + 1}.{rowid % 250 + 2}"
 
 def has_peer(u):
-    return bool(u["device"] or (u["linkonly"] and u["sub"] and not u["blocked"]))
+    return bool(u["device"] or (u["sub"] and not u["blocked"]))
 
 def sync_peers(cmd, iface, ip_of):
     rows = [u for u in allowed() if has_peer(u)]
@@ -548,7 +548,7 @@ def subscription(token: str):
 
 # ---------- 앱 API ----------
 def awg_confs(u):
-    """(서버 이름, AmneziaWG 설정 파일) 목록. 링크 전용 계정만 쓴다."""
+    """(서버 이름, AmneziaWG 설정 파일) 목록. 구독 링크를 만든 계정이 쓴다."""
     info = awg_info(u["name"])
     if not info: return []
     servers = [(server_info()["name"], info)] + [(n["name"], n["awg"]) for n in nodes() if "awg" in n]
@@ -562,7 +562,7 @@ AWG_VARIANTS = (None, (1200, 8), (1120, 3))  # (MTU, Jc). 첫 번째는 서버�
 
 @app.get("/sub/{token}/awg/{i}")
 def sub_awg(token: str, i: int, v: int = 0):
-    rows = q("SELECT * FROM users WHERE sub=? AND linkonly=1", (token,))
+    rows = q("SELECT * FROM users WHERE sub=?", (token,))
     if not rows: raise HTTPException(404)
     u = rows[0]; usable(u)
     if u["blocked"]: raise HTTPException(403, "Link blocked. Reissue it on My account.")
@@ -1070,10 +1070,11 @@ def sub_card(u, tok):
     if not u["sub"]: return note + button("링크 만들기")
     warn = "<p class=err>여러 곳에서 동시에 써서 링크가 차단됐어요. 재발급해 주세요.</p>" if u["blocked"] else ""
     awg = ""
-    if u["linkonly"] and not u["blocked"]:
+    if not u["blocked"]:
         url = f"{SUB_URL}/sub/{u['sub']}/awg"
+        shared = "" if u["linkonly"] else "<br>Bluepine 앱과 키를 같이 써서 동시에는 안 돼요. 재발급하면 앱도 다시 로그인해야 하고, 다른 폰에서 앱에 로그인하면 파일을 다시 받아 주세요."
         files = "<br>".join(f"{html.escape(n)}: <a href='{url}/{i}'>기본</a> · <a href='{url}/{i}?v=1'>예비 1</a> · <a href='{url}/{i}?v=2'>예비 2</a>" for i, (n, _) in enumerate(awg_confs(u)))
-        if files: awg = f"<p><b>AmneziaWG 설정 파일</b><br>{files}<br><small>AmneziaWG 앱에서 파일로 가져오세요. 안 붙으면 예비 1, 예비 2 순서로 써 보세요. 한 번에 한 기기에서만 연결돼요. 남에게 주지 마세요.</small></p>"
+        if files: awg = f"<p><b>AmneziaWG 설정 파일</b><br>{files}<br><small>AmneziaWG 앱에서 파일로 가져오세요. 안 붙으면 예비 1, 예비 2 순서로 써 보세요. 한 번에 한 기기에서만 연결돼요. 남에게 주지 마세요.{shared}</small></p>"
     return f"{warn}<input readonly value='{SUB_URL}/sub/{u['sub']}' onclick=this.select()>{note}{awg}{button('재발급')}"
 
 def me_page(s, notice=""):
@@ -1122,7 +1123,11 @@ def me_do(action: str, req: Request, csrf: str = Form(""), device: str = Form(""
         u = q("SELECT * FROM users WHERE name=?", (name,))[0]
         if (u["trial"] and not u["zh"]) or not u["active"] or u["expires"] <= time.time(): return me_page(s, "<p class=err>유료 이용권을 쓰는 중에만 만들 수 있어요.</p>")
         q("UPDATE users SET sub=?, sub_uuid=?, blocked=0 WHERE name=?", (secrets.token_urlsafe(24), str(uuid.uuid4()), name))
-        if u["linkonly"]: q("UPDATE users SET uuid=? WHERE name=?", (str(uuid.uuid4()), name))  # AmneziaWG 키도 새로
+        if u["linkonly"] or u["sub"]:  # 재발급이면 AmneziaWG 키도 새로. 예전에 내려받은 파일이 끊긴다
+            q("UPDATE users SET uuid=? WHERE name=?", (str(uuid.uuid4()), name))
+        if u["sub"] and not u["linkonly"]:  # 앱은 로그인할 때만 키를 받으므로 다시 로그인하게 한다
+            q("DELETE FROM devices WHERE name=?", (name,))
+            q("UPDATE users SET device=NULL, token=NULL WHERE name=?", (name,))
         link_ips.pop(name, None); link_since.pop(name, None)
         msg = "구독 링크를 새로 만들었어요."
     elif action == "remove":
