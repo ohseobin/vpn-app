@@ -82,6 +82,10 @@ Bluepine 이용권=Bluepine 套餐
 만료됨=已过期
 일 남음=天剩余
 이용 기간 연장=续费
+이용권 코드=兑换码
+코드 사용=兑换
+코드를 적용했어요!=兑换成功！
+없거나 이미 쓴 코드예요.=兑换码无效或已被使用。
 이번 달 데이터=本月流量
 에 새로 채워져요.=重置流量。
 무제한=不限量
@@ -211,6 +215,7 @@ def init():
         if col not in have: q(f"ALTER TABLE users ADD COLUMN {col} {kind}")
     q("CREATE TABLE IF NOT EXISTS quotas(name TEXT, start INT, end INT, gb INT, pid INT)")
     if "link" not in [r["name"] for r in q("PRAGMA table_info(payments)")]: q("ALTER TABLE payments ADD COLUMN link INT DEFAULT 0")
+    q("CREATE TABLE IF NOT EXISTS codes(hash TEXT PRIMARY KEY, months INT, quota INT, link INT DEFAULT 0, created INT, used_by TEXT, used_at INT)")
 
 # ---------- 월 데이터 한도 ----------
 GB = 1_000_000_000
@@ -692,6 +697,39 @@ def product(months, addon, quota=200, extra=0, link=0):
     if link: return f"구독 링크 전용 {name} (월 {quota}GB · 기기 {link}대)", link_price(months, quota, link) + extra
     return (f"기기 {addon}대 추가 {name}", ADDON[months] * addon + extra) if addon else (f"{name} 이용권 (월 {quota}GB)", PRICES[quota][months] + extra)
 
+# 이용권 코드: 한국에서 미리 사 두고 내 계정에 입력한다. 서버에는 해시만 남긴다.
+CODE_TAG = "CODE · "
+CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+def code_hash(code): return sha(re.sub(r"[^A-Z0-9]", "", code.upper()))
+
+def redeem(req, name, code):
+    """성공하면 None, 아니면 이유."""
+    key = (req.headers.get("x-client-ip") or req.client.host, "code:" + name)
+    throttle(key)
+    h = code_hash(code)
+    rows = q("SELECT * FROM codes WHERE hash=? AND used_by IS NULL", (h,))
+    if not rows:
+        fails.setdefault(key, []).append(time.time())
+        return "없거나 이미 쓴 코드예요."
+    c, u = rows[0], q("SELECT * FROM users WHERE name=?", (name,))[0]
+    if not u["active"]: return "정지된 계정이에요."
+    if not u["trial"] and u["expires"] > time.time() and bool(u["linkonly"]) != bool(c["link"]): return "지금 이용권이 끝난 뒤에 종류를 바꿀 수 있어요."
+    # 두 번 쓰지 못하게 먼저 차지한다
+    if not q("UPDATE codes SET used_by=?, used_at=? WHERE hash=? AND used_by IS NULL RETURNING hash", (name, int(time.time()), h)): return "없거나 이미 쓴 코드예요."
+    q("INSERT INTO payments(name,depositor,at,hash,months,addon,quota,link,status) VALUES(?,?,?,?,?,0,?,?,'approve')", (name, CODE_TAG + h[:8], int(time.time()), "code:" + h, c["months"], c["quota"], c["link"]))
+    grant(q("SELECT * FROM payments WHERE hash=?", ("code:" + h,))[0])
+    q("INSERT INTO audit VALUES(?,?,?)", (int(time.time()), "code-redeem", name))
+
+def code_admin(tok):
+    plans = "".join(f"<option value={g}:{m}>{g}GB {PLANS[m][0]} ({PRICES[g][m]:,}원)" for g in PRICES for m in PLANS)
+    out = f"""<h3>이용권 코드</h3><form method=post action=/admin/code>{tok}<select name=plan><optgroup label='앱 포함'>{plans}</optgroup><option value=link>구독 링크 전용 (아래 값)</select><br>
+링크 전용: <input name=gb type=number min=10 max={LINK_MAX_GB} value=100>GB <input name=devices type=number min=1 max={LINK_MAX_DEVICES} value=1>대 <select name=months>{"".join(f"<option value={m}>{PLANS[m][0]}" for m in PLANS)}</select> <button name=action value=make>코드 만들기</button></form>"""
+    for c in q("SELECT rowid AS id, * FROM codes WHERE used_by IS NULL ORDER BY created DESC"):
+        name, won = product(c["months"], 0, c["quota"], 0, c["link"])
+        out += f"<div class=u>미사용 · {name} · {won:,}원 · {time.strftime('%m-%d %H:%M', time.gmtime(c['created'] + 32400))} <form method=post action=/admin/code>{tok}<input type=hidden name=cid value={c['id']}><button name=action value=cancel>취소</button></form></div>"
+    return out
+
 def refund_amount(p):
     """결제 후 7일 이내는 전액, 그 뒤에는 안 쓴 날만큼."""
     won, days, now = product(p["months"], p["addon"], p["quota"], p["extra"], p["link"])[1], PLANS[p["months"]][1], int(time.time())
@@ -800,6 +838,29 @@ def receipt(pid: int, req: Request):
     with open(path, "rb") as f: png = f.read(4) == b"\x89PNG"
     return FileResponse(path, media_type="image/png" if png else "image/jpeg", headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
+def grant(p):
+    """승인한 결제(또는 이용권 코드)의 기간·용량·기기 수를 계정에 적용한다."""
+    pid = p["id"]
+    now = int(time.time())
+    start = now if p["addon"] else max(now, q("SELECT expires FROM users WHERE name=?", (p["name"],))[0]["expires"])
+    q("UPDATE payments SET start=? WHERE id=?", (start, pid))
+    if p["addon"]:
+        q("INSERT INTO addons VALUES(?,?,?)", (p["name"], p["addon"], int(time.time()) + PLANS[p["months"]][1] * 86400))
+    else:
+        u = q("SELECT * FROM users WHERE name=?", (p["name"],))[0]
+        days = PLANS[p["months"]][1] * 86400
+        # 체험·만료·데이터 소진 상태면 지금부터 새로 시작한다. 더 큰 한도는 산 기간만큼 바로 적용한다.
+        fresh = u["trial"] or u["expires"] <= now or over(u)
+        begin = now if fresh or p["quota"] > quota_gb(u) else start
+        if fresh: q("UPDATE users SET used=0, period=? WHERE name=?", (now, p["name"]))
+        q("INSERT INTO quotas VALUES(?,?,?,?,?)", (p["name"], begin, begin + days, p["quota"], pid))
+        q("UPDATE users SET expires=max(expires,?)+?, trial=0 WHERE name=?", (int(time.time()), PLANS[p["months"]][1] * 86400, p["name"]))
+        if p["link"]:  # 앱 로그인은 지우고 산 기기 수를 적용한다
+            q("UPDATE users SET linkonly=1, max_devices=?, device=NULL, token=NULL, uuid=? WHERE name=?", (p["link"], str(uuid.uuid4()), p["name"]))
+            q("DELETE FROM devices WHERE name=?", (p["name"],))
+        elif u["linkonly"]:
+            q("UPDATE users SET linkonly=0, max_devices=1 WHERE name=?", (p["name"],))
+
 @app.post("/admin/payment")
 def payment(req: Request, csrf: str = Form(...), pid: int = Form(...), action: str = Form(...)):
     s = checked(req, csrf)
@@ -823,31 +884,32 @@ def payment(req: Request, csrf: str = Form(...), pid: int = Form(...), action: s
     p = r[0]
     if action == "approve":
         if not q("SELECT 1 FROM users WHERE name=?", (p["name"],)): return dashboard(s, "<p>삭제된 계정입니다.</p>")
-        now = int(time.time())
-        start = now if p["addon"] else max(now, q("SELECT expires FROM users WHERE name=?", (p["name"],))[0]["expires"])
-        q("UPDATE payments SET start=? WHERE id=?", (start, pid))
-        if p["addon"]:
-            q("INSERT INTO addons VALUES(?,?,?)", (p["name"], p["addon"], int(time.time()) + PLANS[p["months"]][1] * 86400))
-        else:
-            u = q("SELECT * FROM users WHERE name=?", (p["name"],))[0]
-            days = PLANS[p["months"]][1] * 86400
-            # 체험·만료·데이터 소진 상태면 지금부터 새로 시작한다. 더 큰 한도는 산 기간만큼 바로 적용한다.
-            fresh = u["trial"] or u["expires"] <= now or over(u)
-            begin = now if fresh or p["quota"] > quota_gb(u) else start
-            if fresh: q("UPDATE users SET used=0, period=? WHERE name=?", (now, p["name"]))
-            q("INSERT INTO quotas VALUES(?,?,?,?,?)", (p["name"], begin, begin + days, p["quota"], pid))
-            q("UPDATE users SET expires=max(expires,?)+?, trial=0 WHERE name=?", (int(time.time()), PLANS[p["months"]][1] * 86400, p["name"]))
-            if p["link"]:  # 앱 로그인은 지우고 산 기기 수를 적용한다
-                q("UPDATE users SET linkonly=1, max_devices=?, device=NULL, token=NULL, uuid=? WHERE name=?", (p["link"], str(uuid.uuid4()), p["name"]))
-                q("DELETE FROM devices WHERE name=?", (p["name"],))
-            elif u["linkonly"]:
-                q("UPDATE users SET linkonly=0, max_devices=1 WHERE name=?", (p["name"],))
+        grant(p)
     q("UPDATE payments SET status=? WHERE id=?", (action, pid))
     q("INSERT INTO audit VALUES(?,?,?)", (int(time.time()), "payment-" + action, p["name"]))
     try: os.remove(os.path.join(receipts(), p["hash"]))
     except OSError: pass
     if action == "approve": sync_xray()
     return dashboard(s, "<p>처리했습니다.</p>")
+
+@app.post("/admin/code")
+def admin_code(req: Request, csrf: str = Form(...), action: str = Form(...), plan: str = Form("", max_length=12), gb: int = Form(100), devices: int = Form(1), months: int = Form(1), cid: int = Form(0)):
+    s = checked(req, csrf)
+    if action == "cancel":
+        q("DELETE FROM codes WHERE rowid=? AND used_by IS NULL", (cid,))
+        return dashboard(s, "<p>코드를 취소했어요.</p>")
+    link = 0
+    if plan == "link":
+        if months not in PLANS or not 10 <= gb <= LINK_MAX_GB or not 1 <= devices <= LINK_MAX_DEVICES: return dashboard(s, "<p>값을 확인해 주세요.</p>")
+        link = devices
+    else:
+        try: gb, months = map(int, plan.split(":"))
+        except ValueError: return dashboard(s, "<p>이용권을 골라 주세요.</p>")
+        if gb not in PRICES or months not in PLANS: return dashboard(s, "<p>이용권을 골라 주세요.</p>")
+    code = "-".join("".join(secrets.choice(CODE_CHARS) for _ in range(4)) for _ in range(3))
+    q("INSERT INTO codes(hash,months,quota,link,created) VALUES(?,?,?,?,?)", (code_hash(code), months, gb, link, int(time.time())))
+    q("INSERT INTO audit VALUES(?,?,?)", (int(time.time()), "code-make", ""))
+    return dashboard(s, f"<p style='font-size:22px'>새 코드: <b>{code}</b></p><p>{product(months, 0, gb, 0, link)[0]} · 지금만 보여요. 복사해서 손님에게 주세요.</p>")
 
 @app.post("/admin/payinfo")
 def payinfo(req: Request, csrf: str = Form(...), payinfo: str = Form("", max_length=100), usdt: str = Form("", max_length=60)):
@@ -886,7 +948,7 @@ def quota_options(current):
 
 def dashboard(s, notice=""):
     tok = f"<input type=hidden name=csrf value={s['csrf']}>"
-    out = f"{admin_payments(tok)}<h2>계정 관리</h2>{notice}<form method=post action=/admin/create>{tok}<input name=name placeholder='새 ID(영문,숫자)' pattern='[A-Za-z0-9_-]{{3,32}}' required> <select name=days><option value=7>7일<option value=30>30일</select> <select name=gb>{quota_options(None)}</select> <input name=password placeholder='비밀번호(비우면 자동)' minlength=8 maxlength=128> <button>계정 만들기</button></form>"
+    out = f"{admin_payments(tok)}{code_admin(tok)}<h2>계정 관리</h2>{notice}<form method=post action=/admin/create>{tok}<input name=name placeholder='새 ID(영문,숫자)' pattern='[A-Za-z0-9_-]{{3,32}}' required> <select name=days><option value=7>7일<option value=30>30일</select> <select name=gb>{quota_options(None)}</select> <input name=password placeholder='비밀번호(비우면 자동)' minlength=8 maxlength=128> <button>계정 만들기</button></form>"
     for u in q("SELECT * FROM users ORDER BY name"):
         n = html.escape(u["name"])
         state = "정지" if not u["active"] else "만료" if u["expires"] <= time.time() else "사용 중"
@@ -1088,7 +1150,7 @@ def me_page(s, notice=""):
     extra = "".join(f"<div class=row><span>기기 {a['count']}대 추가</span><small>{day(a['until'])}까지</small></div>" for a in q("SELECT * FROM addons WHERE name=? AND until>? ORDER BY until", (u["name"], now)))
     states = {"pending": "확인 중", "approve": "완료", "reject": "거절", "refund_req": "환불 신청됨", "refunded": "환불 완료"}
     def refund_form(p):
-        if p["status"] != "approve": return ""
+        if p["status"] != "approve" or p["depositor"].startswith(CODE_TAG): return ""
         return f"<details><summary>환불 신청 (지금 약 {refund_amount(p):,}원)</summary><form method=post action=/me/refund>{tok}<input type=hidden name=pid value={p['id']}><input name=contact placeholder='연락받을 이메일 또는 카톡 ID' required maxlength=60><button class=full>신청하기</button></form></details>"
     pays = "".join(f"<div class=row><div><b>{product(p['months'], p['addon'], p['quota'], p['extra'], p['link'])[0]}</b><small>{day(p['at'])} · {product(p['months'], p['addon'], p['quota'], p['extra'], p['link'])[1]:,}원</small></div><span>{states.get(p['status'], p['status'])}</span></div>{refund_form(p)}" for p in q("SELECT * FROM payments WHERE name=? ORDER BY at DESC LIMIT 10", (u["name"],))) or "<p><small>결제 내역이 없어요.</small></p>"
     prices = " · ".join(f"{PLANS[m][0]} {won:,}<i></i>원" for m, won in ADDON.items())
@@ -1096,6 +1158,7 @@ def me_page(s, notice=""):
     return account_page(f"""<h1>{html.escape(u['name'])}님</h1>{notice}
 <div class=card><small>{state} · {day(u['expires'])}까지</small><div class=big>{left}일 남음</div><a class='btn full' style=text-align:center href=/pay>이용 기간 연장</a></div>
 <div class=card><h2>이번 달 데이터</h2><div class=big>{usage_text(u)}</div><small>{day((u['period'] or now) + MONTH)}에 새로 채워져요.</small></div>
+<div class=card><h2>이용권 코드</h2><form method=post action=/me/remove>{tok}<input type=hidden name=device value=redeem><input name=contact placeholder="XXXX-XXXX-XXXX" required maxlength=60 autocapitalize=characters><button class=full>코드 사용</button></form></div>
 <div class=card><h2>구독 링크</h2>{sub_card(u, tok)}</div>
 <div class=card><h2>로그인한 기기 {len(devices)} / {device_limit(u)}대</h2>{rows}<form method=post action=/me/logout-all>{tok}<button class='sub full'>모든 기기 로그아웃</button></form></div>
 <div class=card><h2>기기 추가</h2><small>1대당 {prices}</small>{extra}{add}</div>
@@ -1119,6 +1182,10 @@ def me_do(action: str, req: Request, csrf: str = Form(""), device: str = Form(""
         q("DELETE FROM web WHERE sid=?", (s["sid"],))
         r = RedirectResponse("/login", 303); r.delete_cookie("uid")
         return r
+    if action == "remove" and device == "redeem":
+        error = redeem(req, name, contact)
+        if not error: sync_xray()
+        return me_page(s, f"<p class={'err' if error else 'ok'}>{error or '코드를 적용했어요!'}</p>")
     if action == "remove" and device == "sub-link":
         u = q("SELECT * FROM users WHERE name=?", (name,))[0]
         if (u["trial"] and not u["zh"]) or not u["active"] or u["expires"] <= time.time(): return me_page(s, "<p class=err>유료 이용권을 쓰는 중에만 만들 수 있어요.</p>")
@@ -1140,7 +1207,7 @@ def me_do(action: str, req: Request, csrf: str = Form(""), device: str = Form(""
         msg = "모든 기기를 로그아웃했어요."
     elif action == "refund":
         if not contact.strip(): return me_page(s, "<p class=err>연락받을 곳을 적어 주세요.</p>")
-        if not q("SELECT 1 FROM payments WHERE id=? AND name=? AND status='approve'", (pid, name)): return me_page(s, "<p class=err>환불을 신청할 수 없는 결제예요.</p>")
+        if not q("SELECT 1 FROM payments WHERE id=? AND name=? AND status='approve' AND hash NOT LIKE 'code:%'", (pid, name)): return me_page(s, "<p class=err>환불을 신청할 수 없는 결제예요.</p>")
         q("UPDATE payments SET status='refund_req', contact=? WHERE id=?", (contact.strip(), pid))
         return me_page(s, "<p class=ok>환불 신청을 받았어요. 남겨 주신 곳으로 연락드릴게요.</p>")
     elif action == "password":
