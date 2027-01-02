@@ -161,7 +161,22 @@ PNG나 JPG 화면 캡처만 올릴 수 있어요.=只能上传 PNG 或 JPG 截�
 까지=到期
 님=
 월 =每月 
-원=韩元"""
+원=韩元
+비밀번호를 잊었어요=忘记密码
+가입할 때나 내 계정에서 이메일을 등록한 계정만 찾을 수 있어요.=只有注册时或在账号页绑定过邮箱的账号才能找回。
+아이디와 이메일이 맞으면 번호를 보냈어요. 10분 안에 입력해 주세요.=如果账号和邮箱匹配，验证码已发送。请在10分钟内输入。
+메일로 보낸 6자리 번호를 입력해 주세요.=请输入邮件中的6位验证码。
+메일로 받은 6자리=邮件中的6位验证码
+등록한 이메일=绑定的邮箱
+번호 받기=获取验证码
+새 비밀번호 (8자 이상)=新密码（至少8位）
+비밀번호 바꾸기=修改密码
+비밀번호를 바꿨어요. 새 비밀번호로 로그인해 주세요.=密码已修改，请用新密码登录。
+번호가 틀렸어요.=验证码错误。
+복구 이메일을 등록했어요.=已绑定找回邮箱。
+복구 이메일=找回邮箱
+등록했어요. 바꾸려면 새 주소를 적어 주세요.=已绑定。如需更换请填写新邮箱。
+등록하면 비밀번호를 잊었을 때 찾을 수 있어요. (선택)=绑定后忘记密码时可以找回。（选填）"""
 ZH_PAIRS = sorted((line.split("=", 1) for line in PAGE_ZH.split("\n")), key=lambda p: -len(p[0]))
 
 def to_zh(page):
@@ -220,11 +235,10 @@ def init():
     if "quota" not in [c["name"] for c in q("PRAGMA table_info(payments)")]:
         q("ALTER TABLE payments ADD COLUMN quota INT DEFAULT 200")
     have = [c["name"] for c in q("PRAGMA table_info(users)")]
-    for col, kind in (("used", "INT DEFAULT 0"), ("period", "INT"), ("sub", "TEXT"), ("sub_uuid", "TEXT"), ("blocked", "INT DEFAULT 0"), ("strikes", "INT DEFAULT 0"), ("quota_set", "INT"), ("zh", "INT DEFAULT 0"), ("linkonly", "INT DEFAULT 0")):
+    for col, kind in (("used", "INT DEFAULT 0"), ("period", "INT"), ("sub", "TEXT"), ("sub_uuid", "TEXT"), ("blocked", "INT DEFAULT 0"), ("strikes", "INT DEFAULT 0"), ("quota_set", "INT"), ("zh", "INT DEFAULT 0"), ("linkonly", "INT DEFAULT 0"), ("mail", "TEXT")):
         if col not in have: q(f"ALTER TABLE users ADD COLUMN {col} {kind}")
     q("CREATE TABLE IF NOT EXISTS quotas(name TEXT, start INT, end INT, gb INT, pid INT)")
     if "link" not in [r["name"] for r in q("PRAGMA table_info(payments)")]: q("ALTER TABLE payments ADD COLUMN link INT DEFAULT 0")
-    q("CREATE TABLE IF NOT EXISTS emails(hash TEXT PRIMARY KEY)")
     q("CREATE TABLE IF NOT EXISTS codes(hash TEXT PRIMARY KEY, months INT, quota INT, link INT DEFAULT 0, created INT, used_by TEXT, used_at INT)")
 
 # ---------- 월 데이터 한도 ----------
@@ -1114,6 +1128,7 @@ def login_page(notice="", status=200):
     return account_page(f"""<h1>로그인</h1><div class=card><form method=post action=/login><input name=name placeholder="아이디" autocomplete=username required maxlength=32>
 <input name=password type=password placeholder="비밀번호" autocomplete=current-password required maxlength=128><button class=full>로그인</button></form>{notice}</div>
 <div class=card><h2>이용권 코드</h2><small>로그인하지 않아도 돼요. 이미 계정이 있으면 아이디를 적고, 없으면 비워 두세요. 새 계정을 바로 만들어 드려요.</small><form method=post action=/login><input name=name placeholder="아이디 (있는 경우)" maxlength=32 autocapitalize=none><input name=code placeholder="XXXX-XXXX-XXXX" required maxlength=60 autocapitalize=characters><button class=full>코드 사용</button></form></div>
+<div class=card><details><summary>비밀번호를 잊었어요</summary><small>가입할 때나 내 계정에서 이메일을 등록한 계정만 찾을 수 있어요.</small><form method=post action=/login><input name=name placeholder="아이디" required maxlength=32 autocapitalize=none><input name=email type=email placeholder="등록한 이메일" required maxlength=120><button class=full>번호 받기</button></form></details></div>
 <p style=margin-top:14px>계정이 없나요? <a href=/get#signup>7일 무료로 만들기</a></p>""", status)
 
 def client(req): return req.headers.get("x-client-ip") or req.client.host
@@ -1179,7 +1194,23 @@ def web_login(name):
     return r
 
 @app.post("/login")
-def web_login_post(req: Request, name: str = Form("", max_length=32), password: str = Form("", max_length=128), code: str = Form("", max_length=60)):
+def web_login_post(req: Request, name: str = Form("", max_length=32), password: str = Form("", max_length=128), code: str = Form("", max_length=60),
+                   email: str = Form("", max_length=120), ticket: str = Form("", max_length=40), code_mail: str = Form("", max_length=10)):
+    if ticket:
+        if len(password) < 8: return reset_page(ticket, "<p class=err>새 비밀번호는 8자 이상이에요.</p>")
+        w = take_code("reset", ticket, code_mail)
+        if not w:
+            if ticket in pending: return reset_page(ticket, "<p class=err>번호가 틀렸어요.</p>")
+            return login_page("<p class=err>시간이 지났거나 너무 많이 틀렸어요. 다시 신청해 주세요.</p>", 400)
+        set_password(w["name"], password)
+        sync_xray()
+        return login_page("<p class=ok>비밀번호를 바꿨어요. 새 비밀번호로 로그인해 주세요.</p>")
+    if email:
+        if not verify.mail_on(): return login_page("<p class=err>메일 기능이 아직 준비 중이에요.</p>", 400)
+        if not mail_slot(sha(client(req))): return login_page("<p class=err>잠시 뒤에 다시 해 주세요.</p>", 429)
+        rows = q("SELECT name FROM users WHERE lower(name)=lower(?) AND mail=?", (name.strip(), mail_sha(email)))
+        to = email.strip() if rows and mail_slot("to:" + rows[0]["name"]) else ""
+        return reset_page(mail_code("reset", rows[0]["name"] if rows else "", to))
     if code: return code_signup(req, code, name.strip())  # 중계 서버가 허용한 주소(/login)를 같이 쓴다
     u = check_password(req, name, password)
     return web_login(u["name"]) if u else login_page("<p class=err>아이디 또는 비밀번호가 틀렸어요.</p>", 401)
@@ -1218,6 +1249,7 @@ def me_page(s, notice=""):
     pays = "".join(f"<div class=row><div><b>{product(p['months'], p['addon'], p['quota'], p['extra'], p['link'])[0]}</b><small>{day(p['at'])} · {product(p['months'], p['addon'], p['quota'], p['extra'], p['link'])[1]:,}원</small></div><span>{states.get(p['status'], p['status'])}</span></div>{refund_form(p)}" for p in q("SELECT * FROM payments WHERE name=? ORDER BY at DESC LIMIT 10", (u["name"],))) or "<p><small>결제 내역이 없어요.</small></p>"
     prices = " · ".join(f"{PLANS[m][0]} {won:,}<i></i>원" for m, won in ADDON.items())
     add = "<a class='btn full' style=text-align:center href='/pay?addon=1'>기기 추가하기</a>" if not u["trial"] and u["expires"] > now else "<p><small>유료 이용권을 쓰는 중에 살 수 있어요.</small></p>"
+    mail_card = f"<div class=card><h2>복구 이메일</h2><small>{'등록했어요. 바꾸려면 새 주소를 적어 주세요.' if u['mail'] else '등록하면 비밀번호를 잊었을 때 찾을 수 있어요. (선택)'}</small><form method=post action=/me/remove>{tok}<input type=hidden name=device value=mail><input name=contact type=email placeholder=email@example.com required maxlength=60><button class=full>번호 받기</button></form></div>" if verify.mail_on() else ""
     return account_page(f"""<h1>{html.escape(u['name'])}님</h1>{notice}
 <div class=card><small>{state} · {day(u['expires'])}까지</small><div class=big>{left}일 남음</div><a class='btn full' style=text-align:center href=/pay>이용 기간 연장</a></div>
 <div class=card><h2>이번 달 데이터</h2><div class=big>{usage_text(u)}</div><small>{day((u['period'] or now) + MONTH)}에 새로 채워져요.</small></div>
@@ -1227,7 +1259,7 @@ def me_page(s, notice=""):
 <div class=card><h2>기기 추가</h2><small>1대당 {prices}</small>{extra}{add}</div>
 <div class=card><h2>앱 받기</h2><a href=/download/bluepine.apk>Android</a> · <a href=/download/bluepine-windows.zip>Windows</a></div>
 <div class=card><h2>결제 내역</h2>{pays}</div>
-<div class=card><h2>비밀번호 변경</h2><form method=post action=/me/password>{tok}<input type=password name=old placeholder="현재 비밀번호" required maxlength=128><input type=password name=new placeholder="새 비밀번호 (8자 이상)" required minlength=8 maxlength=128><button class=full>변경</button></form></div>
+{mail_card}<div class=card><h2>비밀번호 변경</h2><form method=post action=/me/password>{tok}<input type=password name=old placeholder="현재 비밀번호" required maxlength=128><input type=password name=new placeholder="새 비밀번호 (8자 이상)" required minlength=8 maxlength=128><button class=full>변경</button></form></div>
 <form method=post action=/me/signout>{tok}<button class='sub full'>웹에서 로그아웃</button></form>""")
 
 @app.get("/me")
@@ -1249,6 +1281,18 @@ def me_do(action: str, req: Request, csrf: str = Form(""), device: str = Form(""
         error = redeem(req, name, contact)
         if not error: sync_xray()
         return me_page(s, f"<p class={'err' if error else 'ok'}>{error or '코드를 적용했어요!'}</p>")
+    if action == "remove" and device == "mail":
+        to = contact.strip()
+        if not verify.mail_on() or not re.fullmatch(MAIL_RE, to): return me_page(s, "<p class=err>이메일 주소를 확인해 주세요.</p>")
+        if not mail_slot(sha(client(req)), "to:" + name): return me_page(s, "<p class=err>잠시 뒤에 다시 해 주세요.</p>")
+        key = mail_code("add", name, to)
+        return me_page(s, f"<p class=ok>메일로 보낸 6자리 번호를 입력해 주세요.</p><form method=post action=/me/remove><input type=hidden name=csrf value={s['csrf']}><input type=hidden name=device value=mail-code><input type=hidden name=contact value={key}><input name=old inputmode=numeric maxlength=6 placeholder=000000 required><button class=full>확인</button></form>")
+    if action == "remove" and device == "mail-code":
+        w = pending.get(contact)
+        w = take_code("add", contact, old) if w and w["name"] == name else None
+        if not w: return me_page(s, "<p class=err>번호가 틀렸거나 시간이 지났어요. 이메일 등록을 다시 해 주세요.</p>")
+        q("UPDATE users SET mail=? WHERE name=?", (w["mail"], name))
+        return me_page(s, "<p class=ok>복구 이메일을 등록했어요.</p>")
     if action == "remove" and device == "sub-link":
         u = q("SELECT * FROM users WHERE name=?", (name,))[0]
         if (u["trial"] and not u["zh"]) or not u["active"] or u["expires"] <= time.time(): return me_page(s, "<p class=err>유료 이용권을 쓰는 중에만 만들 수 있어요.</p>")
@@ -1276,9 +1320,7 @@ def me_do(action: str, req: Request, csrf: str = Form(""), device: str = Form(""
     elif action == "password":
         if len(new) < 8: return me_page(s, "<p class=err>새 비밀번호는 8자 이상이에요.</p>")
         if not check_password(req, name, old): return me_page(s, "<p class=err>현재 비밀번호가 틀렸어요.</p>")
-        q("UPDATE users SET pw=?, uuid=?, sub=NULL, sub_uuid=NULL WHERE name=?", (ph.hash(new), str(uuid.uuid4()), name))
-        q("DELETE FROM devices WHERE name=?", (name,))
-        q("DELETE FROM web WHERE name=? AND sid<>?", (name, s["sid"]))
+        set_password(name, new, s["sid"])
         msg = "비밀번호를 바꿨어요. 앱에서 다시 로그인해 주세요."
     else:
         raise HTTPException(404)
@@ -1377,6 +1419,51 @@ mails = {}  # 접속 주소 해시 -> 메일 보낸 시각들
 signups = {}  # 접속 주소 해시 -> 가입 시각. 메모리에만 두고 디스크에는 남기지 않는다.
 SIGNUPS_PER_DAY = 30
 
+MAIL_RE = r"[^@\s]+@[^@\s]+\.[^@\s]+"
+
+def mail_sha(email): return sha("mail:" + email.strip().lower())
+
+def mail_slot(*keys):
+    """메일을 더 보내도 되면 True. 열쇠(접속 주소, 계정)마다 한 시간에 5통."""
+    now = time.time()
+    for k in [k for k, v in pending.items() if v["until"] < now]: pending.pop(k, None)
+    for k in [k for k, v in mails.items() if not v or now - v[-1] > 3600]: mails.pop(k, None)
+    for k in keys:
+        mails[k] = [t for t in mails.get(k, []) if now - t < 3600]
+        if len(mails[k]) >= 5: return False
+    if len(pending) >= 500: return False
+    for k in keys: mails[k].append(now)
+    return True
+
+def mail_code(kind, name, to):
+    """번호표를 만들고 번호를 메일로 보낸다. to가 없으면 번호표만(맞는 계정인지 드러나지 않게)."""
+    number, key = f"{secrets.randbelow(1000000):06d}", secrets.token_urlsafe(16)
+    pending[key] = {"kind": kind, "name": name, "mail": mail_sha(to) if to else "", "code": number if to else "-", "until": time.time() + 600, "tries": 0}
+    def send():
+        try: verify.send_code(to, number)
+        except Exception as e: print("mail failed:", type(e).__name__)
+    if to: threading.Thread(target=send, daemon=True).start()
+    return key
+
+def take_code(kind, ticket, code):
+    """번호가 맞으면 번호표 내용, 틀리면 None. 다섯 번 틀리면 버린다."""
+    w = pending.get(ticket)
+    if not w or w.get("kind") != kind or w["until"] < time.time(): return None
+    if not hmac.compare_digest(w["code"].encode(), code.strip().encode()):
+        w["tries"] += 1
+        if w["tries"] >= 5: pending.pop(ticket, None)
+        return None
+    return pending.pop(ticket)
+
+def reset_page(key, notice=""):
+    return login_page(f"""<p class=ok>아이디와 이메일이 맞으면 번호를 보냈어요. 10분 안에 입력해 주세요.</p>{notice}<form method=post action=/login><input type=hidden name=ticket value={key}><input name=code_mail inputmode=numeric maxlength=6 placeholder="메일로 받은 6자리" required autocomplete=one-time-code><input name=password type=password placeholder="새 비밀번호 (8자 이상)" autocomplete=new-password required minlength=8 maxlength=128><button class=full>비밀번호 바꾸기</button></form>""")
+
+def set_password(name, password, keep=""):
+    """비밀번호를 바꾸고 앱·구독 링크·다른 웹 로그인을 모두 끊는다."""
+    q("UPDATE users SET pw=?, uuid=?, sub=NULL, sub_uuid=NULL WHERE name=?", (ph.hash(password), str(uuid.uuid4()), name))
+    q("DELETE FROM devices WHERE name=?", (name,))
+    q("DELETE FROM web WHERE name=? AND sid<>?", (name, keep))
+
 def code_form(key, notice):
     return f"""{notice}<form method=post action=/signup style="max-width:360px;margin:12px auto 0"><input type=hidden name=ticket value={key}><input name=code inputmode=numeric maxlength=6 placeholder="000000" required autocomplete=one-time-code><button>확인 / Verify</button></form>"""
 
@@ -1386,7 +1473,7 @@ def signup(req: Request, name: str = Form("", max_length=64), password: str = Fo
     wait = None
     if ticket:  # 2단계: 메일로 받은 번호
         wait = pending.get(ticket)
-        if not wait or wait["until"] < time.time():
+        if not wait or "kind" in wait or wait["until"] < time.time():
             return get_page("<p class=err>시간이 지났어요. 다시 가입해 주세요.<br>Expired, please sign up again.</p>", 400)
         if not hmac.compare_digest(wait["code"].encode(), code.strip().encode()):
             wait["tries"] += 1
@@ -1401,20 +1488,15 @@ def signup(req: Request, name: str = Form("", max_length=64), password: str = Fo
     def fail(ko, en): return get_page(f"<p class=err>{ko}<br>{en}<br>{SIGNUP_ZH.get(en, '')}</p>", 400)
     if not re.fullmatch("[A-Za-z0-9_-]{3,20}", name): return fail("아이디는 영문·숫자 3~20자예요.", "ID: 3-20 letters or numbers.")
     if len(password) < 8: return fail("비밀번호는 8자 이상이에요.", "Password: at least 8 characters.")
-    mail_hash = sha("mail:" + email.strip().lower()) if email else ""
+    mail_hash = mail_sha(email) if email.strip() and verify.mail_on() else ""
     if not wait:
         if CAPTCHA and not verify.captcha_ok(cid, answer): return fail("그림의 숫자가 틀렸어요.", "Wrong numbers, try again.")
-        if verify.mail_on():
-            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email.strip()): return fail("이메일 주소를 확인해 주세요.", "Check your email address.")
-            if q("SELECT 1 FROM emails WHERE hash=?", (mail_hash,)): return fail("이미 체험에 쓴 이메일이에요.", "That email was already used.")
+        if mail_hash and not re.fullmatch(MAIL_RE, email.strip()): return fail("이메일 주소를 확인해 주세요.", "Check your email address.")
     if who in signups: return fail("무료 체험은 하루에 한 번만 만들 수 있어요.", "One free trial per day.")
     if len(signups) >= SIGNUPS_PER_DAY: return fail("오늘 무료 체험이 마감됐어요.", "Today's free trials are full.")
     if name_taken(name): return fail("이미 있는 아이디예요.", "That ID is taken.")
-    if not wait and verify.mail_on():
-        for k in [k for k, v in pending.items() if v["until"] < now]: pending.pop(k, None)
-        sent = mails[who] = [t for t in mails.get(who, []) if now - t < 3600]
-        if len(sent) >= 5 or len(pending) >= 500: return fail("잠시 뒤에 다시 해 주세요.", "Please try again later.")
-        sent.append(now)
+    if not wait and mail_hash:
+        if not mail_slot(who): return fail("잠시 뒤에 다시 해 주세요.", "Please try again later.")
         number, key = f"{secrets.randbelow(1000000):06d}", secrets.token_urlsafe(16)
         try: verify.send_code(email.strip(), number)
         except Exception as e:
@@ -1428,7 +1510,7 @@ def signup(req: Request, name: str = Form("", max_length=64), password: str = Fo
     except sqlite3.IntegrityError:
         return fail("이미 있는 아이디예요.", "That ID is taken.")
     q("INSERT INTO audit VALUES(?,?,?)", (int(now), "signup", name))
-    if mail_hash: q("INSERT OR IGNORE INTO emails VALUES(?)", (mail_hash,))  # 주소는 저장하지 않고 해시만
+    if mail_hash: q("UPDATE users SET mail=? WHERE name=?", (mail_hash, name))  # 계정 복구용. 주소는 저장하지 않고 해시만
     link = ""
     if lang == "zh":  # 아이폰 등에서 Hiddify로 바로 쓸 수 있게 구독 링크를 같이 준다
         token = secrets.token_urlsafe(24)
@@ -1445,7 +1527,7 @@ CONTACT = os.environ.get("CONTACT_EMAIL", "")
 def privacy():
     mail = f"<a href=mailto:{html.escape(CONTACT)}>{html.escape(CONTACT)}</a>" if CONTACT else "(연락처 준비 중)"
     return account_page(f"""<h1>개인정보처리방침</h1>
-<div class=card><h2>모으는 정보</h2><p>아이디, 비밀번호(복원할 수 없게 변환해 저장), 기기 식별값(변환해 저장), 기기 모델명, 마지막 사용 시각, 이용 기간.<br>결제할 때: 입금자 이름, 결제 내역, 이체 화면 캡처, 환불 신청 시 연락처.<br>가입할 때 이메일 인증을 쓰면: 주소는 인증 메일 발송에만 쓰고, 복원할 수 없게 변환해 저장.</p></div>
+<div class=card><h2>모으는 정보</h2><p>아이디, 비밀번호(복원할 수 없게 변환해 저장), 기기 식별값(변환해 저장), 기기 모델명, 마지막 사용 시각, 이용 기간.<br>결제할 때: 입금자 이름, 결제 내역, 이체 화면 캡처, 환불 신청 시 연락처.<br>복구 이메일을 등록하면(선택): 주소는 번호 메일 발송에만 쓰고, 복원할 수 없게 변환해 저장.</p></div>
 <div class=card><h2>VPN 통신</h2><p>VPN 서버의 접속 기록과 오류 기록을 끄고 운영합니다. 방문한 사이트와 통신 내용을 저장하지 않으며, 통신 데이터를 판매하거나 광고에 쓰거나 제3자에게 주지 않습니다.<br>데이터 한도를 적용하려고 계정별 사용량(바이트 수)을 저장합니다. 구독 링크를 돌려쓰는지 확인할 때만 접속 IP 주소를 쓰며, 서버 메모리에서 잠깐 비교하고 저장하지 않습니다.<br>연결에 필요한 접속 정보는 서버 메모리에 잠시 남을 수 있고, 앱·웹 서버에 접속할 때의 IP 주소는 보안과 장애 확인을 위한 서버 기록에 남을 수 있습니다.</p></div>
 <div class=card><h2>외부 서비스</h2><p>서버는 Amazon Web Services를 이용합니다. 앱에서 유출 확인을 켜면 입력한 이메일이 XposedOrNot에 전송됩니다(끄면 전송하지 않습니다). 연결 속도를 시험할 때 Google의 확인 주소에 접속합니다.</p></div>
 <div class=card><h2>보관과 삭제</h2><p>이체 화면 캡처는 승인하거나 거절하면 삭제합니다. 계정을 삭제하면 계정·기기 정보를 지웁니다. 결제 내역, 관리 작업 기록(아이디와 시각), 무료 체험 중복 확인용 기기 식별값은 남습니다.</p></div>
@@ -1530,7 +1612,7 @@ def get_page(notice="", status=200):
         ("🇺🇸", "USA", "미국", "Oregon", "오리건"), ("🇮🇪", "Ireland", "아일랜드", "Dublin", "더블린")])
     cid, picture = verify.captcha() if CAPTCHA else ("", "")
     robot = f'<div class=cap>{picture}</div><input type=hidden name=cid value={cid}><input name=answer inputmode=numeric maxlength=5 aria-label=captcha placeholder="12345" required autocomplete=off><small>{L("Enter the numbers", "그림의 숫자 5개를 입력하세요", "请输入图中的数字")}</small>' if CAPTCHA else ""
-    mail = "<input name=email type=email aria-label=Email placeholder=Email maxlength=120 autocomplete=email required>" if verify.mail_on() else ""
+    mail = f'<input name=email type=email aria-label=Email placeholder=Email maxlength=120 autocomplete=email><small>{L("Optional: only to recover your account", "선택 사항: 계정 복구에만 써요", "选填：仅用于找回账号")}</small>' if verify.mail_on() else ""
     def plan(en, ko, price_en, price_ko, note_en, note_ko, href, act_en, act_ko, badge="", hot=""):
         tag = f"<em>{badge}</em>" if badge else ""
         return f"<div class='plan {hot}'>{tag}<b>{L(en, ko)}</b><strong>{L(price_en, price_ko)}</strong><p>{L(note_en, note_ko)}</p><a href={href}>{L(act_en, act_ko)}</a></div>"
