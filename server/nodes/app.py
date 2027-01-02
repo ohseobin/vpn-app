@@ -1007,9 +1007,16 @@ def quota_options(current):
     if now not in dict(choices): choices.insert(1, (now, f"{now}GB"))
     return "".join(f"<option value={v}{' selected' if v == now else ''}>{t}" for v, t in choices)
 
+def country_lines():
+    if not os.path.exists(country.GEOIP): return "<p>접속 나라: 나라 파일이 없어요 (setup-nodes.sh를 다시 실행해 주세요)</p>"
+    web = " · ".join(f"{n} {c}명" for n, c in country.summary(country.visits)) or "없음"
+    if time.time() - country.unknown < country.KEEP: web += " <span style=color:red>(중계 서버가 방문자 주소를 안 넘겨요)</span>"
+    vpn = " · ".join(f"{n} {c}개" for n, c in country.summary()) or "없음"
+    return f"<p>최근 1시간 <b>사이트 방문</b> 나라: <b>{web}</b><br>최근 1시간 VPN 접속 나라: {vpn}</p>"
+
 def dashboard(s, notice=""):
     tok = f"<input type=hidden name=csrf value={s['csrf']}>"
-    out = f"{admin_payments(tok)}{code_admin(tok)}<p>최근 1시간 접속 나라: <b>{(" · ".join(f"{n} {c}개" for n, c in country.summary()) or "없음") if os.path.exists(country.GEOIP) else "나라 파일이 없어요 (setup-nodes.sh를 다시 실행해 주세요)"}</b></p><h2>계정 관리</h2>{notice}<form method=post action=/admin/create>{tok}<input name=name placeholder='새 ID(영문,숫자)' pattern='[A-Za-z0-9_-]{{3,32}}' required> <select name=days><option value=7>7일<option value=30>30일</select> <select name=gb>{quota_options(None)}</select> <input name=password placeholder='비밀번호(비우면 자동)' minlength=8 maxlength=128> <button>계정 만들기</button></form>"
+    out = f"{admin_payments(tok)}{code_admin(tok)}{country_lines()}<h2>계정 관리</h2>{notice}<form method=post action=/admin/create>{tok}<input name=name placeholder='새 ID(영문,숫자)' pattern='[A-Za-z0-9_-]{{3,32}}' required> <select name=days><option value=7>7일<option value=30>30일</select> <select name=gb>{quota_options(None)}</select> <input name=password placeholder='비밀번호(비우면 자동)' minlength=8 maxlength=128> <button>계정 만들기</button></form>"
     for u in q("SELECT * FROM users ORDER BY name"):
         n = html.escape(u["name"])
         state = "정지" if not u["active"] else "만료" if u["expires"] <= time.time() else "사용 중"
@@ -1564,7 +1571,11 @@ def privacy():
 <small>시행일 2026-12-30</small>""")
 
 @app.get("/get")
-def get_page_route():
+def get_page_route(req: Request):
+    ip = req.headers.get("x-client-ip")
+    if ip: country.visit(ip)
+    elif req.headers.get("cf-worker"): country.unknown = time.time()  # 중계 서버 주소를 방문자로 세지 않는다
+    else: country.visit(req.client.host)
     return get_page()
 
 MASCOT = """<div class=pet><span class=ring></span><span class=ring></span><svg viewBox="0 0 120 120" role=img aria-label="Bluepine mascot">
