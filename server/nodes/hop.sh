@@ -5,12 +5,18 @@ command -v iptables >/dev/null || { apt-get update; apt-get install -y iptables;
 cat > /usr/local/sbin/vpn-hop <<'RULES'
 #!/bin/sh
 for t in iptables ip6tables; do
-  for r in 20000:20100/8443 20101:20200/8444; do
+  # 예전에 다른 포트로 넘기던 규칙은 지운다
+  for p in 443 8443; do
+    [ $p = HY_PORT ] && continue
+    while $t -t nat -D PREROUTING -p udp --dport 20000:20100 -m addrtype --dst-type LOCAL -j REDIRECT --to-ports $p 2>/dev/null; do :; done
+  done
+  for r in 20000:20100/HY_PORT 20101:20200/8444; do
     a="PREROUTING -p udp --dport ${r%/*} -m addrtype --dst-type LOCAL -j REDIRECT --to-ports ${r#*/}"
     $t -t nat -C $a 2>/dev/null || $t -t nat -A $a
   done
 done
 RULES
+sed -i "s/HY_PORT/${HY_PORT:-8443}/g" /usr/local/sbin/vpn-hop
 chmod 755 /usr/local/sbin/vpn-hop
 cat > /etc/systemd/system/vpn-hop.service <<'UNIT'
 [Unit]

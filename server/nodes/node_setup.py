@@ -62,6 +62,14 @@ if not any(i.get("tag") == "hy2" for i in cfg["inbounds"]):
     info.update(hysteria={"port": 8443, "sni": "node.bluepine", "pin": pin},
                 hyobfs={"port": 8444, "sni": "node.bluepine", "pin": pin, "password": obfs})
     with open(INFO, "w") as f: json.dump(info, f)
+# 싱가포르: Hysteria2는 UDP 443, AmneziaWG는 51443 (install-node.sh, hop.sh와 같은 값)
+hy_port, awg_port = (443, 51443) if NODE_ID == "sg" else (8443, 443)
+for i in cfg["inbounds"]:
+    if i.get("tag") == "hy2": i["port"] = hy_port
+with open(CONF, "w") as f: json.dump(cfg, f, indent=2)
+info["hysteria"]["port"] = hy_port
+info["awg"]["endpoint"] = f"{ADDRESS}:{awg_port}"
+with open(INFO, "w") as f: json.dump(info, f)
 if os.path.exists("/etc/wireguard/wg0.pub"):
     info["wg"] = {"serverKey": open("/etc/wireguard/wg0.pub").read().strip(), "endpoint": ADDRESS + ":51820"}
     with open(INFO, "w") as f: json.dump(info, f)

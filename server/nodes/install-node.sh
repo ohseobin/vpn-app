@@ -40,6 +40,9 @@ PostDown = iptables -t nat -D POSTROUTING -s 10.66.0.0/16 -o $IF -j MASQUERADE; 
 CONF
   umask 022
 fi
+# 싱가포르는 Hysteria2가 UDP 443을 쓰고 AmneziaWG는 51443으로 옮긴다. 다른 서버는 그대로.
+if [ "$1" = sg ]; then AWG_PORT=51443; export HY_PORT=443; else AWG_PORT=443; export HY_PORT=8443; fi
+sed -i "s/^ListenPort = .*/ListenPort = $AWG_PORT/" $DIR/awg0.conf
 systemctl enable awg-quick@awg0 && systemctl restart awg-quick@awg0
 bash wg.sh
 bash hop.sh
