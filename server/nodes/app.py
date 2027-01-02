@@ -1547,7 +1547,7 @@ def get_page(notice="", status=200):
         ("The install is blocked on my phone.", "폰에서 설치가 막혀요.", "Android may warn about apps from outside the Play Store. Check the message before you choose to continue.", "플레이 스토어 밖의 앱은 안드로이드가 경고할 수 있어요. 안내를 확인한 뒤 진행해 주세요.")])
     return HTMLResponse(f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Bluepine VPN</title><style>{SITE_CSS}</style>
-<header><div class="wrap bar"><a class=logo href=#top>🌲 Bluepine</a><nav><a href=#download>{L("Download", "다운로드")}</a><a href=#why>{L("Why", "왜 블루파인")}</a><a href=#price>{L("Pricing", "요금")}</a><a href=#refund>{L("Refunds", "환불")}</a><a href=#help>{L("Support", "고객센터")}</a><a href=https://net.delistapp.com/>DelistNet</a><a href=/login>{L("My account", "내 계정")}</a></nav><a href=/login style=font-size:14px;font-weight:700;white-space:nowrap>{L("Log in", "로그인")}</a><select id=lang aria-label=Language><option value=en>English</option><option value=ko>한국어</option><option value=zh>中文</option><option value=ja>日本語</option><option value=ru>Русский</option></select><a class=cta href=#signup>{L("Sign up", "회원가입")}</a></div></header>
+<header><div class="wrap bar"><a class=logo href=#top>🌲 Bluepine</a><nav><a href=#download>{L("Download", "다운로드")}</a><a href=#why>{L("Why", "왜 블루파인")}</a><a href=#price>{L("Pricing", "요금")}</a><a href=#refund>{L("Refunds", "환불")}</a><a href=#help>{L("Support", "고객센터")}</a><a href=https://net.delistapp.com/>DelistNet</a><a href=/login>{L("My account", "내 계정")}</a></nav><a href=/login style=font-size:14px;font-weight:700;white-space:nowrap>{L("Log in", "로그인")}</a><select id=lang aria-label=Language><option value=en>English</option><option value=ko>한국어</option><option value=zh>中文</option></select><a class=cta href=#signup>{L("Sign up", "회원가입")}</a></div></header>
 <main id=top>{notice}
 <section class="wrap hero"><div><span class=tag>{L("7 days free", "7일 무료 체험")}</span><h1>{L("Connect with<br><u>one button</u>", "버튼 하나로<br><u>간편하게 연결</u>")}</h1>
 <p>{L("A simple VPN for Android and Windows. No auto-billing.", "안드로이드와 윈도우에서 쓰는 VPN. 자동 결제가 없어요.")}</p>
@@ -1571,11 +1571,11 @@ def get_page(notice="", status=200):
 </main>
 <footer><div class=wrap><b>🌲 Bluepine VPN</b><p>{L("Test version, may not connect on every network. Some countries restrict VPN use; check local law first.", "시험 버전이라 연결되지 않을 수 있어요. VPN을 제한하는 나라가 있으니 현지 법을 먼저 확인해 주세요.")}</p></div></footer>
 <script>
-var b=document.getElementById("lang"),order=["en","ko","zh","ja","ru"],cur;
+var b=document.getElementById("lang"),order=["en","ko","zh"],cur;
 function set(l){{cur=l;document.body.classList.toggle("kr",l=="ko");document.body.classList.toggle("cn",l=="zh");document.body.classList.toggle("jp",l=="ja");document.body.classList.toggle("rs",l=="ru");b.value=l;document.documentElement.lang=l=="zh"?"zh-CN":l;document.getElementById("signlang").value=l;document.cookie="lang="+l+";path=/;max-age=31536000;samesite=lax";try{{localStorage.lang=l}}catch(e){{}}}}
 var saved;try{{saved=localStorage.lang}}catch(e){{}}
-var m=location.search.match(/lang=(en|ko|zh|ja|ru)/);
-set(m?m[1]:order.indexOf(saved)>=0?saved:({{ko:"ko",ja:"ja",ru:"ru",en:"en"}})[(navigator.language||"").slice(0,2)]||"zh");
+var m=location.search.match(/lang=(en|ko|zh)/);
+set(m?m[1]:order.indexOf(saved)>=0?saved:({{ko:"ko",en:"en"}})[(navigator.language||"").slice(0,2)]||"zh");
 b.onchange=function(){{set(b.value);}};
 </script></html>""", status)
 
