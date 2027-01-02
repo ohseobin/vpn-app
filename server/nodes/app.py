@@ -3,6 +3,8 @@ from argon2 import PasswordHasher
 from fastapi import FastAPI, Request, Form, HTTPException, UploadFile, File
 from fastapi.responses import PlainTextResponse, HTMLResponse, RedirectResponse, FileResponse
 from pydantic import BaseModel, Field
+import verify
+from site_lang import SITE_JA, SITE_RU
 
 DB = os.environ.get("VPN_DB", "/var/lib/vpn/vpn.db")
 XRAY = os.environ.get("XRAY_CONFIG", "/usr/local/etc/xray/config.json")
@@ -222,6 +224,7 @@ def init():
         if col not in have: q(f"ALTER TABLE users ADD COLUMN {col} {kind}")
     q("CREATE TABLE IF NOT EXISTS quotas(name TEXT, start INT, end INT, gb INT, pid INT)")
     if "link" not in [r["name"] for r in q("PRAGMA table_info(payments)")]: q("ALTER TABLE payments ADD COLUMN link INT DEFAULT 0")
+    q("CREATE TABLE IF NOT EXISTS emails(hash TEXT PRIMARY KEY)")
     q("CREATE TABLE IF NOT EXISTS codes(hash TEXT PRIMARY KEY, months INT, quota INT, link INT DEFAULT 0, created INT, used_by TEXT, used_at INT)")
 
 # ---------- 월 데이터 한도 ----------
@@ -1368,11 +1371,29 @@ def download(name: str):
             return FileResponse(os.path.join(RELEASES, file), media_type=mime, filename=file)
     raise HTTPException(404)
 
+CAPTCHA = os.environ.get("CAPTCHA", "1") == "1"
+pending = {}  # 이메일 인증을 기다리는 가입. 메모리에만 10분
+mails = {}  # 접속 주소 해시 -> 메일 보낸 시각들
 signups = {}  # 접속 주소 해시 -> 가입 시각. 메모리에만 두고 디스크에는 남기지 않는다.
 SIGNUPS_PER_DAY = 30
 
+def code_form(key, notice):
+    return f"""{notice}<form method=post action=/signup style="max-width:360px;margin:12px auto 0"><input type=hidden name=ticket value={key}><input name=code inputmode=numeric maxlength=6 placeholder="000000" required autocomplete=one-time-code><button>확인 / Verify</button></form>"""
+
 @app.post("/signup")
-def signup(req: Request, name: str = Form("", max_length=64), password: str = Form("", max_length=128), lang: str = Form("", max_length=4)):
+def signup(req: Request, name: str = Form("", max_length=64), password: str = Form("", max_length=128), lang: str = Form("", max_length=4),
+           cid: str = Form("", max_length=40), answer: str = Form("", max_length=10), email: str = Form("", max_length=120), ticket: str = Form("", max_length=40), code: str = Form("", max_length=10)):
+    wait = None
+    if ticket:  # 2단계: 메일로 받은 번호
+        wait = pending.get(ticket)
+        if not wait or wait["until"] < time.time():
+            return get_page("<p class=err>시간이 지났어요. 다시 가입해 주세요.<br>Expired, please sign up again.</p>", 400)
+        if not hmac.compare_digest(wait["code"].encode(), code.strip().encode()):
+            wait["tries"] += 1
+            if wait["tries"] >= 5: pending.pop(ticket, None)
+            return get_page(code_form(ticket, "<p class=err>번호가 틀렸어요.<br>Wrong code.</p>"), 400)
+        pending.pop(ticket, None)
+        name, password, lang, email = wait["name"], "x" * 8, wait["lang"], wait["email"]
     days = 90 if lang == "zh" else 7  # 중국어 화면에서 가입하면 3개월 무료
     now = time.time()
     for k in [k for k, t in signups.items() if now - t > 86400]: signups.pop(k, None)
@@ -1380,15 +1401,34 @@ def signup(req: Request, name: str = Form("", max_length=64), password: str = Fo
     def fail(ko, en): return get_page(f"<p class=err>{ko}<br>{en}<br>{SIGNUP_ZH.get(en, '')}</p>", 400)
     if not re.fullmatch("[A-Za-z0-9_-]{3,20}", name): return fail("아이디는 영문·숫자 3~20자예요.", "ID: 3-20 letters or numbers.")
     if len(password) < 8: return fail("비밀번호는 8자 이상이에요.", "Password: at least 8 characters.")
+    mail_hash = sha("mail:" + email.strip().lower()) if email else ""
+    if not wait:
+        if CAPTCHA and not verify.captcha_ok(cid, answer): return fail("그림의 숫자가 틀렸어요.", "Wrong numbers, try again.")
+        if verify.mail_on():
+            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email.strip()): return fail("이메일 주소를 확인해 주세요.", "Check your email address.")
+            if q("SELECT 1 FROM emails WHERE hash=?", (mail_hash,)): return fail("이미 체험에 쓴 이메일이에요.", "That email was already used.")
     if who in signups: return fail("무료 체험은 하루에 한 번만 만들 수 있어요.", "One free trial per day.")
     if len(signups) >= SIGNUPS_PER_DAY: return fail("오늘 무료 체험이 마감됐어요.", "Today's free trials are full.")
     if name_taken(name): return fail("이미 있는 아이디예요.", "That ID is taken.")
+    if not wait and verify.mail_on():
+        for k in [k for k, v in pending.items() if v["until"] < now]: pending.pop(k, None)
+        sent = mails[who] = [t for t in mails.get(who, []) if now - t < 3600]
+        if len(sent) >= 5 or len(pending) >= 500: return fail("잠시 뒤에 다시 해 주세요.", "Please try again later.")
+        sent.append(now)
+        number, key = f"{secrets.randbelow(1000000):06d}", secrets.token_urlsafe(16)
+        try: verify.send_code(email.strip(), number)
+        except Exception as e:
+            print("mail failed:", type(e).__name__)
+            return fail("메일을 보내지 못했어요.", "Could not send the email.")
+        pending[key] = {"name": name, "pw": ph.hash(password), "lang": lang, "email": email.strip(), "code": number, "until": now + 600, "tries": 0}
+        return get_page(code_form(key, "<p class=ok>메일로 보낸 6자리 번호를 입력해 주세요.<br>Enter the 6-digit code we emailed you.</p>"))
     signups[who] = now
     try:
-        q("INSERT INTO users(name,pw,uuid,expires,max_devices,trial) VALUES(?,?,?,?,1,1)", (name, ph.hash(password), str(uuid.uuid4()), int(now) + days * 86400))
+        q("INSERT INTO users(name,pw,uuid,expires,max_devices,trial) VALUES(?,?,?,?,1,1)", (name, wait["pw"] if wait else ph.hash(password), str(uuid.uuid4()), int(now) + days * 86400))
     except sqlite3.IntegrityError:
         return fail("이미 있는 아이디예요.", "That ID is taken.")
     q("INSERT INTO audit VALUES(?,?,?)", (int(now), "signup", name))
+    if mail_hash: q("INSERT OR IGNORE INTO emails VALUES(?)", (mail_hash,))  # 주소는 저장하지 않고 해시만
     link = ""
     if lang == "zh":  # 아이폰 등에서 Hiddify로 바로 쓸 수 있게 구독 링크를 같이 준다
         token = secrets.token_urlsafe(24)
@@ -1405,7 +1445,7 @@ CONTACT = os.environ.get("CONTACT_EMAIL", "")
 def privacy():
     mail = f"<a href=mailto:{html.escape(CONTACT)}>{html.escape(CONTACT)}</a>" if CONTACT else "(연락처 준비 중)"
     return account_page(f"""<h1>개인정보처리방침</h1>
-<div class=card><h2>모으는 정보</h2><p>아이디, 비밀번호(복원할 수 없게 변환해 저장), 기기 식별값(변환해 저장), 기기 모델명, 마지막 사용 시각, 이용 기간.<br>결제할 때: 입금자 이름, 결제 내역, 이체 화면 캡처, 환불 신청 시 연락처.</p></div>
+<div class=card><h2>모으는 정보</h2><p>아이디, 비밀번호(복원할 수 없게 변환해 저장), 기기 식별값(변환해 저장), 기기 모델명, 마지막 사용 시각, 이용 기간.<br>결제할 때: 입금자 이름, 결제 내역, 이체 화면 캡처, 환불 신청 시 연락처.<br>가입할 때 이메일 인증을 쓰면: 주소는 인증 메일 발송에만 쓰고, 복원할 수 없게 변환해 저장.</p></div>
 <div class=card><h2>VPN 통신</h2><p>VPN 서버의 접속 기록과 오류 기록을 끄고 운영합니다. 방문한 사이트와 통신 내용을 저장하지 않으며, 통신 데이터를 판매하거나 광고에 쓰거나 제3자에게 주지 않습니다.<br>데이터 한도를 적용하려고 계정별 사용량(바이트 수)을 저장합니다. 구독 링크를 돌려쓰는지 확인할 때만 접속 IP 주소를 쓰며, 서버 메모리에서 잠깐 비교하고 저장하지 않습니다.<br>연결에 필요한 접속 정보는 서버 메모리에 잠시 남을 수 있고, 앱·웹 서버에 접속할 때의 IP 주소는 보안과 장애 확인을 위한 서버 기록에 남을 수 있습니다.</p></div>
 <div class=card><h2>외부 서비스</h2><p>서버는 Amazon Web Services를 이용합니다. 앱에서 유출 확인을 켜면 입력한 이메일이 XposedOrNot에 전송됩니다(끄면 전송하지 않습니다). 연결 속도를 시험할 때 Google의 확인 주소에 접속합니다.</p></div>
 <div class=card><h2>보관과 삭제</h2><p>이체 화면 캡처는 승인하거나 거절하면 삭제합니다. 계정을 삭제하면 계정·기기 정보를 지웁니다. 결제 내역, 관리 작업 기록(아이디와 시각), 무료 체험 중복 확인용 기기 식별값은 남습니다.</p></div>
@@ -1426,7 +1466,8 @@ MASCOT = """<div class=pet><span class=ring></span><span class=ring></span><svg 
 SITE_CSS = """*{box-sizing:border-box;margin:0;padding:0}
 body{background:#fff;color:#16213A;font:16px/1.65 Pretendard,system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;word-break:keep-all}
 html{scroll-behavior:smooth}a{color:inherit;text-decoration:none}ul{list-style:none}u{text-decoration:none;color:#2F6BFF}
-.ko,.zh,body.kr .en,body.cn .en{display:none}body.kr .ko,body.cn .zh{display:inline}
+.ko,.zh,.ja,.ru,body.kr .en,body.cn .en,body.jp .en,body.rs .en{display:none}body.kr .ko,body.cn .zh,body.jp .ja,body.rs .ru{display:inline}
+#lang{width:auto;margin:0;padding:6px 8px;border-radius:10px;font-size:14px}.chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:20px;list-style:none;padding:0}.chips li{border:1px solid #E3E9F4;border-radius:16px;padding:12px 18px;text-align:center;background:#F7F9FD}.chips i{font-style:normal;font-size:30px;display:block}.chips b{display:block}.chips small{color:#6B7890;font-size:12px}.cap{text-align:center;margin-top:12px}
 .wrap{max-width:1040px;margin:0 auto;padding-left:20px;padding-right:20px}
 header{position:sticky;top:0;z-index:9;background:#fffffff0;border-bottom:1px solid #EAEFF7}
 .bar{display:flex;align-items:center;gap:14px;height:64px}.logo{font-weight:800;font-size:19px;margin-right:auto;white-space:nowrap}
@@ -1472,7 +1513,7 @@ footer{background:#16213A;color:#AAB6D0;font-size:13px;padding:32px 0}footer b{c
 
 def get_page(notice="", status=200):
     info = releases()
-    def L(en, ko, zh=None): return f"<span class=en>{en}</span><span class=ko>{ko}</span><span class=zh>{zh or SITE_ZH.get(en, en)}</span>"
+    def L(en, ko, zh=None): return f"<span class=en>{en}</span><span class=ko>{ko}</span><span class=zh>{zh or SITE_ZH.get(en, en)}</span><span class=ja>{SITE_JA.get(en, en)}</span><span class=ru>{SITE_RU.get(en, en)}</span>"
     def button(kind, label):
         v = info.get(kind)
         if not v: return f"<span class='dl off'><b>{label}</b><small>{L('Coming soon', '준비 중')}</small></span>"
@@ -1484,9 +1525,11 @@ def get_page(notice="", status=200):
         ("💳", "No auto-billing", "자동 결제 없음", "You pay only when you choose to.", "원할 때만 직접 결제해요."),
         ("🔎", "Leak check", "유출 확인", "See if your email is in known leaks.", "내 이메일이 유출됐는지 앱에서 확인해요.")])
     steps = "".join(f"<div><i>{n}</i><b>{L(a, b)}</b></div>" for n, a, b in [("1", "Make an ID", "아이디 만들기"), ("2", "Get the app", "앱 받기"), ("3", "Press the cloud", "구름이 누르기")])
-    servers = "".join(f"<li><i>{f}</i><div><b>{L(en, ko)}</b><small>{L(c, d)}</small></div></li>" for f, en, ko, c, d in [
+    servers = "".join(f"<li><i>{f}</i><b>{L(en, ko)}</b><small>{L(c, d)}</small></li>" for f, en, ko, c, d in [
         ("🇯🇵", "Japan", "일본", "Tokyo", "도쿄"), ("🇸🇬", "Singapore", "싱가포르", "Singapore", "싱가포르"),
         ("🇺🇸", "USA", "미국", "Oregon", "오리건"), ("🇮🇪", "Ireland", "아일랜드", "Dublin", "더블린")])
+    cid, picture = verify.captcha()
+    mail = "<input name=email type=email aria-label=Email placeholder=Email maxlength=120 autocomplete=email required>" if verify.mail_on() else ""
     def plan(en, ko, price_en, price_ko, note_en, note_ko, href, act_en, act_ko, badge="", hot=""):
         tag = f"<em>{badge}</em>" if badge else ""
         return f"<div class='plan {hot}'>{tag}<b>{L(en, ko)}</b><strong>{L(price_en, price_ko)}</strong><p>{L(note_en, note_ko)}</p><a href={href}>{L(act_en, act_ko)}</a></div>"
@@ -1504,12 +1547,13 @@ def get_page(notice="", status=200):
         ("The install is blocked on my phone.", "폰에서 설치가 막혀요.", "Android may warn about apps from outside the Play Store. Check the message before you choose to continue.", "플레이 스토어 밖의 앱은 안드로이드가 경고할 수 있어요. 안내를 확인한 뒤 진행해 주세요.")])
     return HTMLResponse(f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Bluepine VPN</title><style>{SITE_CSS}</style>
-<header><div class="wrap bar"><a class=logo href=#top>🌲 Bluepine</a><nav><a href=#download>{L("Download", "다운로드")}</a><a href=#why>{L("Why", "왜 블루파인")}</a><a href=#price>{L("Pricing", "요금")}</a><a href=#refund>{L("Refunds", "환불")}</a><a href=#help>{L("Support", "고객센터")}</a><a href=https://net.delistapp.com/>DelistNet</a><a href=/login>{L("My account", "내 계정")}</a></nav><a href=/login style=font-size:14px;font-weight:700;white-space:nowrap>{L("Log in", "로그인")}</a><button id=lang type=button>English</button><a class=cta href=#signup>{L("Sign up", "회원가입")}</a></div></header>
+<header><div class="wrap bar"><a class=logo href=#top>🌲 Bluepine</a><nav><a href=#download>{L("Download", "다운로드")}</a><a href=#why>{L("Why", "왜 블루파인")}</a><a href=#price>{L("Pricing", "요금")}</a><a href=#refund>{L("Refunds", "환불")}</a><a href=#help>{L("Support", "고객센터")}</a><a href=https://net.delistapp.com/>DelistNet</a><a href=/login>{L("My account", "내 계정")}</a></nav><a href=/login style=font-size:14px;font-weight:700;white-space:nowrap>{L("Log in", "로그인")}</a><select id=lang aria-label=Language><option value=en>English</option><option value=ko>한국어</option><option value=zh>中文</option><option value=ja>日本語</option><option value=ru>Русский</option></select><a class=cta href=#signup>{L("Sign up", "회원가입")}</a></div></header>
 <main id=top>{notice}
 <section class="wrap hero"><div><span class=tag>{L("7 days free", "7일 무료 체험")}</span><h1>{L("Connect with<br><u>one button</u>", "버튼 하나로<br><u>간편하게 연결</u>")}</h1>
 <p>{L("A simple VPN for Android and Windows. No auto-billing.", "안드로이드와 윈도우에서 쓰는 VPN. 자동 결제가 없어요.")}</p>
 <div class=acts><a class=main href=#signup>{L("Start free", "무료로 시작하기")}</a><a class=sec href=#sublink>{L("Use a subscription link", "구독 링크로 쓰기", "使用订阅链接")}</a></div></div>
 <div class=phone aria-hidden=true>{MASCOT}<b>{L("Connected", "연결됨")}</b><small>🇯🇵 {L("Japan · Tokyo", "일본 · 도쿄")}</small><div class=sw></div></div></section>
+<section class=wrap id=servers><h2>{L("Server locations", "서버 위치")}</h2><ul class=chips>{servers}</ul></section>
 <section class=wrap id=sublink><h2>{L("Subscription link (recommended)", "구독 링크 (추천)", "订阅链接（推荐）")}</h2><p class=lead>{L("Cheaper, without the Bluepine app. Choose your data (10-1000GB) and 1-5 devices. Includes a speed-first profile and AmneziaWG files.", "Bluepine 앱 없이 더 싸게 써요. 데이터(10~1000GB)와 기기(1~5대)를 직접 고르고, 속도 우선 연결과 AmneziaWG 설정 파일도 드려요.", "不含 Bluepine 应用，价格更低。自选流量（10~1000GB）和设备数（1~5台），并提供速度优先线路和 AmneziaWG 配置文件。")}</p><p style=text-align:center><b>{L(f"From ${usd_price(1, 0, 50, 0, 1)} / month (50GB)", f"월 {link_price(1, 50, 1):,}원부터 (50GB)", f"每月 {yuan(link_price(1, 50, 1) + ZH_EXTRA)} 起（50GB）")}</b></p><div class=refund><p><b>iPhone</b><span><a href=https://hiddify.com rel=noopener target=_blank>Hiddify</a> · V2Box</span></p><p><b>Android</b><span><a href="https://play.google.com/store/apps/details?id=app.hiddify.com" rel=noopener target=_blank>Hiddify</a> · <a href=https://github.com/2dust/v2rayNG/releases rel=noopener target=_blank>v2rayNG</a></span></p></div><p class=lead>{L("Install the app before travelling to China. It may not be available there.", "중국에 가기 전에 앱을 미리 설치하세요. 현지에서는 못 받을 수 있어요.", "请在前往中国大陆前安装应用，当地可能无法下载。")}</p><p style=text-align:center><a href="/pay?link=1" style="display:inline-block;background:#2F6BFF;color:#fff;border-radius:12px;padding:13px 40px;font-weight:700">{L("Pay", "결제하기", "付款")}</a></p></section>
 <section class=wrap id=why><h2>{L("Why Bluepine?", "왜 블루파인?")}</h2><div class=cards>{cards}</div>
 <div class=steps>{steps}</div></section>
@@ -1518,21 +1562,21 @@ def get_page(notice="", status=200):
 <section class=band id=signup><div class="wrap split"><div><h2>{L("Try it free for 7 days", "7일 무료로 써 보세요")}</h2><p>{L("Make an ID, download the app, and log in. No payment info needed.", "아이디를 만들고 앱을 받아 로그인하면 끝이에요. 결제 정보는 필요 없어요.")}</p></div>
 <form method=post action=/signup><input name=name aria-label=ID placeholder="ID (3-20, A-Z 0-9)" pattern="[A-Za-z0-9_-]{{3,20}}" autocomplete=username required>
 <input name=password type=password aria-label=Password placeholder="Password (8+)" minlength=8 maxlength=128 autocomplete=new-password required>
+{mail}<div class=cap>{picture}</div><input type=hidden name=cid value={cid}><input name=answer inputmode=numeric maxlength=5 aria-label=captcha placeholder="12345" required autocomplete=off><small>{L("Enter the numbers", "그림의 숫자 5개를 입력하세요", "请输入图中的数字")}</small>
 <input type=hidden name=lang id=signlang><button>{L("Create account", "계정 만들기")}</button></form></div></section>
 <section class=wrap id=download><h2>{L("Download", "다운로드")}</h2><p class=lead>{L("Android: allow installs from this source when asked. Windows: extract all files, then run Bluepine.exe.", '안드로이드는 "이 출처 허용"을 켜 주세요. 윈도우는 압축을 모두 풀고 Bluepine.exe를 실행하세요.')}</p>
 <div class=dls>{button("apk", "Android")}{button("windows", "Windows")}</div></section>
-<section class=wrap><h2>{L("Server locations", "서버 위치")}</h2><ul class=servers>{servers}</ul></section>
 <section class=wrap><h2>DelistNet</h2><p class=lead>{L("Free encrypted DNS app by delistapp. It does not change your IP address.", "delistapp의 무료 암호화 DNS 앱이에요. IP 주소는 바뀌지 않아요.")} <a href=https://net.delistapp.com/>net.delistapp.com</a></p></section>
 <section class="wrap split" id=help><div><h3>{L("Notices", "공지사항")}</h3><ul class=notices>{notices}</ul></div><div><h3>{L("Questions", "자주 묻는 질문")}</h3>{faq}</div></section>
 </main>
 <footer><div class=wrap><b>🌲 Bluepine VPN</b><p>{L("Test version, may not connect on every network. Some countries restrict VPN use; check local law first.", "시험 버전이라 연결되지 않을 수 있어요. VPN을 제한하는 나라가 있으니 현지 법을 먼저 확인해 주세요.")}</p></div></footer>
 <script>
-var b=document.getElementById("lang"),order=["en","ko","zh"],cur;
-function set(l){{cur=l;document.body.classList.toggle("kr",l=="ko");document.body.classList.toggle("cn",l=="zh");b.textContent={{en:"한국어",ko:"中文",zh:"English"}}[l];document.documentElement.lang=l=="zh"?"zh-CN":l;document.getElementById("signlang").value=l;document.cookie="lang="+l+";path=/;max-age=31536000;samesite=lax";try{{localStorage.lang=l}}catch(e){{}}}}
+var b=document.getElementById("lang"),order=["en","ko","zh","ja","ru"],cur;
+function set(l){{cur=l;document.body.classList.toggle("kr",l=="ko");document.body.classList.toggle("cn",l=="zh");document.body.classList.toggle("jp",l=="ja");document.body.classList.toggle("rs",l=="ru");b.value=l;document.documentElement.lang=l=="zh"?"zh-CN":l;document.getElementById("signlang").value=l;document.cookie="lang="+l+";path=/;max-age=31536000;samesite=lax";try{{localStorage.lang=l}}catch(e){{}}}}
 var saved;try{{saved=localStorage.lang}}catch(e){{}}
-var m=location.search.match(/lang=(en|ko|zh)/);
-set(m?m[1]:order.indexOf(saved)>=0?saved:(navigator.language||"").indexOf("ko")==0?"ko":"zh");
-b.onclick=function(){{set(order[(order.indexOf(cur)+1)%3]);}};
+var m=location.search.match(/lang=(en|ko|zh|ja|ru)/);
+set(m?m[1]:order.indexOf(saved)>=0?saved:({{ko:"ko",ja:"ja",ru:"ru",en:"en"}})[(navigator.language||"").slice(0,2)]||"zh");
+b.onchange=function(){{set(b.value);}};
 </script></html>""", status)
 
 @app.on_event("startup")
