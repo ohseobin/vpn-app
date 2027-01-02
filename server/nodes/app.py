@@ -39,7 +39,8 @@ SITE_ZH = {
  "Is there an iPhone app?": "有 iPhone 应用吗？", "Not yet. Android and Windows only.": "暂时没有，仅支持安卓和 Windows。",
  "The install is blocked on my phone.": "手机无法安装。", "Android may warn about apps from outside the Play Store. Check the message before you choose to continue.": "安卓可能会对 Play 商店以外的应用发出警告，请确认提示内容后再决定是否继续。",
 }
-SIGNUP_ZH = {"ID: 3-20 letters or numbers.": "账号为3~20位字母或数字。", "Password: at least 8 characters.": "密码至少8位。",
+SIGNUP_ZH = {"This device already made a free trial.": "本设备已经注册过免费试用。",
+ "ID: 3-20 letters or numbers.": "账号为3~20位字母或数字。", "Password: at least 8 characters.": "密码至少8位。",
  "One free trial per day.": "每天只能注册一次免费试用。", "Today's free trials are full.": "今天的免费名额已满。", "That ID is taken.": "该账号已存在。"}
 # 로그인·내 계정·결제 화면: 한국어 문구를 바꿔 넣는다
 PAGE_ZH = """코인 USDT (TRC20)=加密货币 USDT (TRC20)
@@ -239,6 +240,7 @@ def init():
         if col not in have: q(f"ALTER TABLE users ADD COLUMN {col} {kind}")
     q("CREATE TABLE IF NOT EXISTS quotas(name TEXT, start INT, end INT, gb INT, pid INT)")
     if "link" not in [r["name"] for r in q("PRAGMA table_info(payments)")]: q("ALTER TABLE payments ADD COLUMN link INT DEFAULT 0")
+    q("CREATE TABLE IF NOT EXISTS browsers(hash TEXT PRIMARY KEY, name TEXT, at INT)")  # 무료 체험을 만든 브라우저
     q("CREATE TABLE IF NOT EXISTS codes(hash TEXT PRIMARY KEY, months INT, quota INT, link INT DEFAULT 0, created INT, used_by TEXT, used_at INT)")
 
 # ---------- 월 데이터 한도 ----------
@@ -1492,6 +1494,8 @@ def signup(req: Request, name: str = Form("", max_length=64), password: str = Fo
     if not wait:
         if CAPTCHA and not verify.captcha_ok(cid, answer): return fail("그림의 숫자가 틀렸어요.", "Wrong numbers, try again.")
         if mail_hash and not re.fullmatch(MAIL_RE, email.strip()): return fail("이메일 주소를 확인해 주세요.", "Check your email address.")
+    mark = req.cookies.get("dev", "")
+    if mark and q("SELECT 1 FROM browsers WHERE hash=?", (sha(mark),)): return fail("이 기기에서는 이미 무료 체험을 만들었어요.", "This device already made a free trial.")
     if who in signups: return fail("무료 체험은 하루에 한 번만 만들 수 있어요.", "One free trial per day.")
     if len(signups) >= SIGNUPS_PER_DAY: return fail("오늘 무료 체험이 마감됐어요.", "Today's free trials are full.")
     if name_taken(name): return fail("이미 있는 아이디예요.", "That ID is taken.")
@@ -1518,7 +1522,11 @@ def signup(req: Request, name: str = Form("", max_length=64), password: str = Fo
         try: sync_xray()
         except Exception as e: print("sync failed:", e)  # 1분 안에 다시 맞춰진다
         link = f"<br><br><b>Hiddify 订阅链接（iPhone / 安卓 / 电脑）</b><br><input readonly value='{SUB_URL}/sub/{token}' onclick=this.select()><br><small>复制链接，在 Hiddify 中选择“从剪贴板添加”。每月 200GB。请勿分享给他人。</small>"
-    return get_page(f"<p class=ok><b>{html.escape(name)}</b> 계정을 만들었어요! {days}일 동안 무료예요. 아래에서 앱을 받아 로그인하세요.<br>Account created. Free for {days} days: download the app below and log in.<br>账号已创建，免费 {days} 天。请在下方下载应用并登录。{link}</p>")
+    done = get_page(f"<p class=ok><b>{html.escape(name)}</b> 계정을 만들었어요! {days}일 동안 무료예요. 아래에서 앱을 받아 로그인하세요.<br>Account created. Free for {days} days: download the app below and log in.<br>账号已创建，免费 {days} 天。请在下方下载应用并登录。{link}</p>")
+    mark = secrets.token_urlsafe(18)
+    q("INSERT INTO browsers VALUES(?,?,?)", (sha(mark), name, int(now)))
+    done.set_cookie("dev", mark, httponly=True, secure=True, samesite="lax", max_age=365 * 86400)
+    return done
 
 # ---- 개인정보처리방침 (Play 스토어 등록에 필요) ----
 CONTACT = os.environ.get("CONTACT_EMAIL", "")
@@ -1527,7 +1535,7 @@ CONTACT = os.environ.get("CONTACT_EMAIL", "")
 def privacy():
     mail = f"<a href=mailto:{html.escape(CONTACT)}>{html.escape(CONTACT)}</a>" if CONTACT else "(연락처 준비 중)"
     return account_page(f"""<h1>개인정보처리방침</h1>
-<div class=card><h2>모으는 정보</h2><p>아이디, 비밀번호(복원할 수 없게 변환해 저장), 기기 식별값(변환해 저장), 기기 모델명, 마지막 사용 시각, 이용 기간.<br>결제할 때: 입금자 이름, 결제 내역, 이체 화면 캡처, 환불 신청 시 연락처.<br>복구 이메일을 등록하면(선택): 주소는 번호 메일 발송에만 쓰고, 복원할 수 없게 변환해 저장.</p></div>
+<div class=card><h2>모으는 정보</h2><p>아이디, 비밀번호(복원할 수 없게 변환해 저장), 기기 식별값(변환해 저장), 무료 체험 중복 확인용 쿠키(1년), 기기 모델명, 마지막 사용 시각, 이용 기간.<br>결제할 때: 입금자 이름, 결제 내역, 이체 화면 캡처, 환불 신청 시 연락처.<br>복구 이메일을 등록하면(선택): 주소는 번호 메일 발송에만 쓰고, 복원할 수 없게 변환해 저장.</p></div>
 <div class=card><h2>VPN 통신</h2><p>VPN 서버의 접속 기록과 오류 기록을 끄고 운영합니다. 방문한 사이트와 통신 내용을 저장하지 않으며, 통신 데이터를 판매하거나 광고에 쓰거나 제3자에게 주지 않습니다.<br>데이터 한도를 적용하려고 계정별 사용량(바이트 수)을 저장합니다. 구독 링크를 돌려쓰는지 확인할 때만 접속 IP 주소를 쓰며, 서버 메모리에서 잠깐 비교하고 저장하지 않습니다.<br>연결에 필요한 접속 정보는 서버 메모리에 잠시 남을 수 있고, 앱·웹 서버에 접속할 때의 IP 주소는 보안과 장애 확인을 위한 서버 기록에 남을 수 있습니다.</p></div>
 <div class=card><h2>외부 서비스</h2><p>서버는 Amazon Web Services를 이용합니다. 앱에서 유출 확인을 켜면 입력한 이메일이 XposedOrNot에 전송됩니다(끄면 전송하지 않습니다). 연결 속도를 시험할 때 Google의 확인 주소에 접속합니다.</p></div>
 <div class=card><h2>보관과 삭제</h2><p>이체 화면 캡처는 승인하거나 거절하면 삭제합니다. 계정을 삭제하면 계정·기기 정보를 지웁니다. 결제 내역, 관리 작업 기록(아이디와 시각), 무료 체험 중복 확인용 기기 식별값은 남습니다.</p></div>
