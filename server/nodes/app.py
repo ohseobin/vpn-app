@@ -36,10 +36,11 @@ SITE_ZH = {
  "From $3": "¥25起", "From $12": "¥92.5起", "From $21": "¥155起", "50GB a month": "按每月50GB",
  "Bluepine is in testing": "Bluepine 正在试运行", "7-day free trial is open": "免费试用已开放",
  "How many devices can I use?": "可以用几台设备？", "One by default. Paid users can add up to 4 more, $2 per device per month.": "默认1台。付费用户最多可再加4台，每台每月¥20。",
- "Does it work in China?": "在中国能用吗？", "It is built to get around blocking like China's, but we have not tested it there yet. Try the free trial first and keep a backup.": "本应用为应对类似中国的网络封锁而设计，但尚未在当地测试。请先免费试用，并准备其他联系方式。",
+ "Does it work in China?": "在中国能用吗？", "A test user confirmed it connects on China Mobile, both with the app and a subscription link (2 January 2027). Other networks and dates may differ, so try the free trial first and keep a backup.": "测试用户已在中国移动网络下用应用和订阅链接成功连接（2027年1月2日）。不同网络和时间结果可能不同，请先免费试用，并准备其他联系方式。",
  "Is there an iPhone app?": "有 iPhone 应用吗？", "Not yet. Android and Windows only.": "暂时没有，仅支持安卓和 Windows。",
  "The install is blocked on my phone.": "手机无法安装。", "Android may warn about apps from outside the Play Store. Check the message before you choose to continue.": "安卓可能会对 Play 商店以外的应用发出警告，请确认提示内容后再决定是否继续。",
 }
+SITE_ZH["Works on China Mobile (tester confirmed)"] = "中国移动网络下连接成功（测试用户确认）"
 SIGNUP_ZH = {"This device already made a free trial.": "本设备已经注册过免费试用。",
  "ID: 3-20 letters or numbers.": "账号为3~20位字母或数字。", "Password: at least 8 characters.": "密码至少8位。",
  "One free trial per day.": "每天只能注册一次免费试用。", "Today's free trials are full.": "今天的免费名额已满。", "That ID is taken.": "该账号已存在。"}
@@ -1630,11 +1631,12 @@ def get_page(notice="", status=200):
         + plan("6 months", "6개월", "From $12", "17,500원부터", "50GB a month", "월 50GB 기준", "/pay", "Pay", "결제하기", L("27% off", "27% 할인"))
         + plan("1 year", "1년", "From $21", "30,000원부터", "50GB a month", "월 50GB 기준", "/pay", "Pay", "결제하기", L("37% off", "37% 할인"), "hot"))
     notices = "".join(f"<li><span>{L(a, b)}</span><time>{d}</time></li>" for a, b, d in [
+        ("Works on China Mobile (tester confirmed)", "중국 차이나 모바일에서 연결 확인", "2027.01.02"),
         ("Bluepine is in testing", "블루파인은 시험 운영 중이에요", "2026.12.24"),
         ("7-day free trial is open", "7일 무료 체험을 시작했어요", "2026.12.24")])
     faq = "".join(f"<details><summary>{L(a, b)}</summary><p>{L(c, d)}</p></details>" for a, b, c, d in [
         ("How many devices can I use?", "기기는 몇 대까지 되나요?", "One by default. Paid users can add up to 4 more, $2 per device per month.", "기본 1대예요. 유료 이용 중에는 최대 4대까지 추가할 수 있어요 (1대당 월 3,000원)."),
-        ("Does it work in China?", "중국에서 되나요?", "It is built to get around blocking like China's, but we have not tested it there yet. Try the free trial first and keep a backup.", "중국 같은 차단을 우회하도록 만들었어요. 다만 현지 시험은 아직이라, 7일 무료 체험으로 먼저 확인하고 다른 연락 수단도 준비해 주세요."),
+        ("Does it work in China?", "중국에서 되나요?", "A test user confirmed it connects on China Mobile, both with the app and a subscription link (2 January 2027). Other networks and dates may differ, so try the free trial first and keep a backup.", "중국 차이나 모바일에서 앱과 구독 링크 모두 연결되는 것을 테스터가 확인했어요 (2027-01-02). 통신망과 시기에 따라 다를 수 있으니 7일 무료 체험으로 먼저 확인하고 다른 연락 수단도 준비해 주세요."),
         ("Is there an iPhone app?", "아이폰 앱이 있나요?", "Not yet. Android and Windows only.", "아직 없어요. 안드로이드와 윈도우만 있어요."),
         ("The install is blocked on my phone.", "폰에서 설치가 막혀요.", "Android may warn about apps from outside the Play Store. Check the message before you choose to continue.", "플레이 스토어 밖의 앱은 안드로이드가 경고할 수 있어요. 안내를 확인한 뒤 진행해 주세요.")])
     return HTMLResponse(f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
